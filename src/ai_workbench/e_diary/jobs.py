@@ -133,15 +133,17 @@ class GenerationJobs(QObject):
                 staging = Path(self.config.get("staging_root") or tempfile.gettempdir())
                 staging.mkdir(parents=True, exist_ok=True)
                 directory = Path(tempfile.mkdtemp(prefix="e-diary-", dir=staging))
+                style_warnings = []
                 if self.config.get("demo"):
                     style, fingerprints = "演示模式，勿读取真实资料", {}
                 else:
-                    style, fingerprints = style_resources(self.config, request.get("zf", request["kind"] == "personal"))
+                    style, fingerprints = style_resources(self.config, request.get("zf", request["kind"] == "personal"), style_warnings)
                 # Only explicitly quoted absolute paths or standalone path lines are auto-detected.
                 prompt = request.get("prompt", "")
                 detected = re.findall(r'["“]([A-Za-z]:[\\/][^"”\r\n]+)["”]|^([A-Za-z]:[\\/][^\r\n]+)$', prompt, re.MULTILINE)
                 request["extra_paths"] = list(dict.fromkeys([*request.get("extra_paths", []), *[a or b for a, b in detected]]))
                 bundle = self.sources.collect(request, self.cancelled, self._progress.emit)
+                bundle["warnings"].extend(style_warnings)
                 if self.cancelled.is_set():
                     raise DiaryError("任务已取消")
                 if not bundle["documents"] and not self.config.get("demo"):
@@ -155,7 +157,7 @@ class GenerationJobs(QObject):
                     raise DiaryError(f"{provider} 返回的正文格式无效")
                 if request["kind"] in ("development", "work", "personal") and len(re.sub(r"\s", "", result["body"])) > 2000:
                     raise DiaryError("回顾正文超过 2000 字，未保存；请重试并要求精简主线")
-                outcome = {"result": result, "bundle": bundle, "fingerprints": fingerprints, "directory": directory, "error": None}
+                outcome = {"result": result, "bundle": bundle, "fingerprints": fingerprints, "style_warnings": style_warnings, "directory": directory, "error": None}
             except Exception as error:
                 outcome = {"error": str(error), "directory": directory}
             outcome["job_id"] = job_id
@@ -227,5 +229,8 @@ class GenerationJobs(QObject):
                 shutil.rmtree(directory)
             except OSError:
                 self.state["cleanup_warning"] = "部分任务临时文件仍保留在配置的 staging 目录"
-        self.state.update(pending=False, error=error, stage="生成失败" if error else self.state.get("coverage_warning", "已完成并保存"))
+        stage = "生成失败" if error else self.state.get("coverage_warning", "已完成并保存")
+        if not error and outcome.get("style_warnings"):
+            stage += "；" + "；".join(outcome["style_warnings"])
+        self.state.update(pending=False, error=error, stage=stage)
         self._emit()

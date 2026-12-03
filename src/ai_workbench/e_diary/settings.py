@@ -45,7 +45,7 @@ class Settings:
 
 
 class StyleResources:
-    """Manual, immutable private snapshots; current.json is the only commit point."""
+    """Manual private snapshots; current.json is the only sync commit point."""
     def __init__(self, config):
         self.config = config
         root = config.get("data_root")
@@ -60,12 +60,13 @@ class StyleResources:
             current = load_json(self.root / "current.json", {})
             if not current:
                 return {"available": False, "message": "尚未同步，请点击同步 user-style"}
-            self._read(current)
-            return {**current, "available": True, "message": "私有镜像可用"}
+            warnings = []
+            self._read(current, warnings)
+            return {**current, "available": True, "message": warnings[0] if warnings else "私有镜像可用"}
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             return {"available": False, "message": f"user-style 镜像损坏：{error}"}
 
-    def _read(self, current):
+    def _read(self, current, warnings=None):
         version = current["version"]
         if not re.fullmatch(r"[0-9a-f]{32}", version):
             raise DiaryError("无效的 user-style 快照")
@@ -87,8 +88,10 @@ class StyleResources:
             total += len(value.encode("utf-8"))
             if total > 2_000_000:
                 raise DiaryError("user-style 超过读取预算")
-            if digest(value) != expected:
-                raise DiaryError("user-style 镜像已修改，请重新同步")
+            if digest(value) != expected and warnings is not None:
+                warning = "user-style 镜像已修改；可重新同步以更新快照"
+                if warning not in warnings:
+                    warnings.append(warning)
             texts[name] = value
         if "SKILL.md" not in texts:
             raise DiaryError("user-style 镜像缺少 SKILL.md")
@@ -104,15 +107,16 @@ class StyleResources:
         # Resolve the configured source once: an existing platform projection may
         # be a junction. The independent private destination never uses links.
         root = root.resolve()
-        pending, texts, total = [Path("SKILL.md")], {}, 0
+        shared_roots = [Path(value) for value in self.config.get("style_shared_roots", [])]
+        if any(not path.is_absolute() or not path.is_dir() for path in shared_roots):
+            raise DiaryError("user-style 共享资源目录无效")
+        shared_roots = [path.resolve() for path in shared_roots]
+        pending, texts, originals, total = [(root / "SKILL.md", "SKILL.md")], {}, {}, 0
         while pending:
-            relative = pending.pop()
-            name = relative.as_posix()
+            path, name = pending.pop()
             if name in texts:
                 continue
-            if relative.drive or relative.root or ".." in relative.parts:
-                raise DiaryError("user-style 引用超出源目录")
-            path = root / relative
+            relative = Path(name)
             blocked = {"raw", "corpus", "raw-corpus", "private-corpus", "private_corpus", "raw_corpus", "reports", "tests"}
             if any(part.lower() in blocked or Path(part).stem.lower() in blocked for part in relative.parts):
                 raise DiaryError("user-style 不同步原始语料或维护资料")
@@ -126,12 +130,13 @@ class StyleResources:
                 raise DiaryError("user-style 超过同步预算")
             text = value.decode("utf-8-sig")
             texts[name] = text
+            originals[name] = path
             refs = re.findall(r"\[[^\]]*\]\(<?([^\s)>]+)>?(?:\s+[\"'][^\n]*?[\"'])?\)", text)
             refs += re.findall(r"^\s*\[[^\]]+\]:\s*<?([^\s>]+)>?", text, re.MULTILINE)
             refs += re.findall(r"`((?:(?:references|prompts)/|\.{1,2}/)[^`\n]+\.(?:md|txt|json|yaml|yml)(?:#[^`\n]*)?)`", text)
             refs += [ref for ref in re.findall(r"`([\w-]+\.(?:md|txt|json|yaml|yml))`", text)
-                     if (root / relative.parent / ref).is_file()]
-            refs += re.findall(r"(?:references|prompts)/[\w./-]+\.(?:md|txt|json|yaml|yml)", text)
+                     if (path.parent / ref).is_file()]
+            refs += re.findall(r"(?<![\w./-])(?:references|prompts)/[\w./-]+\.(?:md|txt|json|yaml|yml)", text)
             for ref in refs:
                 ref = ref.split("#", 1)[0]
                 if not ref or "://" in ref or ref.startswith("mailto:"):
@@ -139,14 +144,29 @@ class StyleResources:
                 candidate = Path(ref)
                 if candidate.drive or candidate.root:
                     raise DiaryError("user-style 引用必须为相对资源")
-                joined = ref if candidate.parts[0] in ("references", "prompts") else (relative.parent / candidate).as_posix()
-                normalized = Path(posixpath.normpath(joined))
-                if ".." in normalized.parts or normalized.parts[0] not in ("references", "prompts"):
-                    raise DiaryError("user-style 引用超出允许的资源目录")
-                pending.append(normalized)
+                base = root if candidate.parts[0] in ("references", "prompts") and name == "SKILL.md" else path.parent
+                # Root-relative references are used throughout a style's own resources.
+                if candidate.parts[0] in ("references", "prompts") and path.is_relative_to(root):
+                    base = root
+                target = Path(posixpath.normpath((base / candidate).as_posix()))
+                if any(is_link(p) for p in [target, *target.parents] if p != root.parent):
+                    raise DiaryError("user-style 引用不能是链接")
+                resolved = target.resolve()
+                if resolved.is_relative_to(root):
+                    rel = resolved.relative_to(root)
+                    if rel.parts[0] not in ("references", "prompts"):
+                        raise DiaryError("user-style 引用超出允许的资源目录")
+                    key = rel.as_posix()
+                else:
+                    match = next(((i, shared) for i, shared in enumerate(shared_roots) if resolved.is_relative_to(shared)), None)
+                    if match is None:
+                        raise DiaryError("user-style 引用超出允许的资源目录")
+                    i, shared = match
+                    key = (Path("shared") / str(i) / resolved.relative_to(shared)).as_posix()
+                pending.append((resolved, key))
         # Reject a source that changed while traversing its reference closure.
         for name, value in texts.items():
-            if (root / name).read_bytes().decode("utf-8-sig") != value:
+            if originals[name].read_bytes().decode("utf-8-sig") != value:
                 raise DiaryError("user-style 源文件同步期间发生变化，请重试")
         version = uuid4().hex
         target = self.root / version
@@ -158,20 +178,23 @@ class StyleResources:
             path.write_text(text, encoding="utf-8", newline="")
         current = {"version": version, "source": str(root), "synced_at": now(),
                    "files": {name: digest(text) for name, text in texts.items()}}
-        self._read(current)
+        warnings = []
+        self._read(current, warnings)
+        if warnings:
+            raise DiaryError("user-style 同步快照校验失败")
         atomic_json(self.root / "current.json", current)
         return self.status()
 
-    def load(self):
+    def load(self, warnings=None):
         if not self.root:
             raise DiaryError("user-style 尚未同步，请在设置中同步")
         current = load_json(self.root / "current.json", {})
         if not current:
             raise DiaryError("user-style 尚未同步，请在设置中同步")
-        return self._read(current)
+        return self._read(current, warnings)
 
 
-def style_resources(config, use_zf=False):
+def style_resources(config, use_zf=False, warnings=None):
     """Custom prose is live; user-style changes only through manual sync."""
     prose = config.get("prose_path", "").strip()
     paths = [Path(prose) if prose else Path(__file__).with_name("prose.md")]
@@ -183,7 +206,7 @@ def style_resources(config, use_zf=False):
         texts.append(f"写作要求（{path.name}）：\n{value}")
         fingerprints[str(path)] = digest(value)
     if use_zf:
-        resources = StyleResources(config).load()
+        resources = StyleResources(config).load(warnings)
         for name, value in resources.items():
             texts.append(f"user-style 资源（{name}）：\n{value}")
             fingerprints["user-style/" + name] = digest(value)

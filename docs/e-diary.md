@@ -205,11 +205,14 @@ key remains a compatible synchronization-source setting, and installer
 
 Synchronization copies SKILL.md and its recursively referenced text resources
 from references/prompts, excluding raw corpus and maintenance artifacts. A bounded,
-validated immutable snapshot is committed by one atomic pointer replacement.
+validated snapshot is committed by one atomic pointer replacement.
 Failure preserves the previous mirror. Each generation reads one snapshot and
-records resource fingerprints. Editing a mirror invalidates it; change the source
-and explicitly synchronize instead. No junction or character-system write is
-needed. Initial personal generation requires the first manual sync; missing
+records resource fingerprints. Editing a mirror displays a warning and generation
+uses its current contents; synchronize again to replace it from the source.
+Optional `style_shared_roots` in the external configuration is a list of absolute
+directories whose referenced text resources may also be copied. References outside
+the source and these explicitly authorized roots are rejected. No junction or
+character-system write is needed. Initial personal generation requires the first manual sync; missing
 resources stop generation with an actionable error. Personal reviews enable
 user-style by default; other tasks retain an explicit option.
 

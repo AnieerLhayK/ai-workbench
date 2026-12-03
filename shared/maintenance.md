@@ -209,9 +209,12 @@ shortcut: verify its actual target and packaged source/resources at delivery.
 
 ## Private e-Diary style snapshots
 
-Keep user-style updates explicit and atomic. Generation loads an immutable
-private snapshot rather than its upstream skill; check reference closure and
-failed commits through StyleResources. Preserve original resource identity,
+Keep user-style updates explicit and atomic. Generation loads a private
+snapshot rather than its upstream skill; check reference closure and
+failed commits through StyleResources. Shared references require explicitly
+configured roots. A modified mirror warns and remains usable; retain actual content
+fingerprints and keep malformed, missing or unsafe resources as errors. Preserve
+original resource identity,
 keep private payloads outside source/export, and fingerprint exact decoded
 text without newline normalization. Legacy zf_root selects only the sync source.
 

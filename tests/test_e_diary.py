@@ -577,7 +577,7 @@ def style_source(tmp_path):
     return source
 
 
-def test_style_mirror_is_explicit_independent_complete_and_tamper_checked(tmp_path):
+def test_style_mirror_is_explicit_independent_complete_and_warns_on_change(tmp_path):
     source = style_source(tmp_path)
     config = {"data_root": str(tmp_path / "data"), "zf_root": str(source)}
     resources = StyleResources(config)
@@ -597,7 +597,29 @@ def test_style_mirror_is_explicit_independent_complete_and_tamper_checked(tmp_pa
     with pytest.raises(DiaryError): resources.sync()
     assert resources.status()["version"] == second["version"]
     (resources.root / second["version"] / "SKILL.md").write_text("edited", encoding="utf-8")
-    with pytest.raises(DiaryError, match="修改"): resources.load()
+    warnings = []
+    assert resources.load(warnings)["SKILL.md"] == "edited"
+    assert "镜像已修改" in warnings[0]
+    assert resources.status()["available"]
+    assert "镜像已修改" in resources.status()["message"]
+    warnings = []
+    style_resources(config, True, warnings)
+    assert "镜像已修改" in warnings[0]
+
+
+def test_style_sync_explicit_shared_references(tmp_path):
+    source = style_source(tmp_path)
+    shared = tmp_path / "common"
+    shared.mkdir()
+    (shared / "voice.md").write_text("shared voice", encoding="utf-8")
+    (source / "SKILL.md").write_text("[voice](../common/voice.md)", encoding="utf-8")
+    config = {"data_root": str(tmp_path / "data"), "zf_root": str(source)}
+    with pytest.raises(DiaryError, match="超出"):
+        StyleResources(config).sync()
+    config["style_shared_roots"] = [str(shared)]
+    resources = StyleResources(config)
+    resources.sync()
+    assert resources.load()["shared/0/voice.md"] == "shared voice"
 
 
 def test_failed_style_pointer_commit_keeps_last_snapshot(tmp_path, monkeypatch):
@@ -749,6 +771,25 @@ def test_generation_failure_cancel_and_comparison_do_not_consume_directory(tmp_p
     assert "第二人称" in adapter.prompt and "你" in adapter.prompt
     assert len(library.query(kind="work")) == 2
     assert settings.data["cycles"]["work"]["last_end"] is None
+
+
+def test_generation_shows_style_mirror_warning_and_saves(tmp_path, qt_app):
+    root, settings, library, sources, request = directory_fixture(tmp_path)
+    (root / "notes.md").write_text("实验进展", encoding="utf-8")
+    source = style_source(tmp_path)
+    config = {"data_root": str(library.root), "zf_root": str(source), "staging_root": str(tmp_path / "scratch")}
+    resources = StyleResources(config)
+    current = resources.sync()
+    (resources.root / current["version"] / "SKILL.md").write_text("modified", encoding="utf-8")
+    class Adapter:
+        def generate(self, *args):
+            return {"title": "已保存", "body": "实验进展。"}
+    jobs = GenerationJobs(Adapter(), sources, library, settings, Reports(settings), Cycles(settings), config)
+    jobs.submit({**request, "zf": True})
+    until(qt_app, lambda: not jobs.state["pending"])
+    assert jobs.state["error"] is None
+    assert "镜像已修改" in jobs.state["stage"]
+    assert any("镜像已修改" in warning for warning in library.read(jobs.state["entry_id"])["provenance"]["warnings"])
 
 
 def test_truncated_directory_version_remains_pending(tmp_path):
