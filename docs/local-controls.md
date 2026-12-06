@@ -32,6 +32,15 @@ mode is absent. A host migration updates these fields together; paths alone
 do not establish readiness. PID records with a start fingerprint must match
 the observed creation time.
 
+For a dedicated Windows chat gateway, set `hermes_launch_mode` to
+`scheduled_task`, `hermes_task_name` to the full registered task path,
+`hermes_home` to its dedicated state directory, and `hermes_pythonw` to its
+Python executable. The workbench user needs query and run access to that task
+and access to the bound state directory. The task owns the process identity
+and credentials. The control worker observes the current profile PID and
+creation time, writes a graceful-stop request to that profile, and waits for
+both WeChat and QQ to connect after start.
+
 Copy [the placeholder example](../examples/config.example.json) outside the clone
 and replace every value before launching real mode. Existing Hermes/Node runtimes
 are prerequisites. See [README](../README.md) for isolated dependency installation
@@ -43,6 +52,9 @@ Workers match executable, module command, PID and creation time. Hermes uses
 its configured profile PID/runtime records, including Windows interpreter
 children. Ambiguous targets or failed probes disable that row until resolved.
 Stopping rechecks identity. No blanket termination of Node/Python processes.
+Commander can start a thread-pool worker with the same entry script. The
+discovery code treats it as part of its launcher only when its process parent
+and the explicit launcher-PID argument both match.
 
 Commander uses `npx -y @wonderwhy-er/desktop-commander@latest remote`. A live
 npx installer is not a ready device. The worker recognizes a small whitelist

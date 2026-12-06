@@ -48,6 +48,58 @@ def test_hermes_launch_does_not_enable_node_proxy(monkeypatch):
     assert "NODE_USE_ENV_PROXY" not in captured["env"]
 
 
+def test_scheduled_hermes_uses_profile_identity_and_graceful_stop(tmp_path, monkeypatch):
+    created = "2026-12-05T15:00:00+00:00"
+    identity = Identity(11772, created, "", "")
+    record = {"pid": identity.pid, "kind": "hermes-gateway", "start_time": 179648280000}
+    backend = WindowsProcesses({
+        "hermes_home": str(tmp_path), "hermes_pythonw": str(tmp_path / "python.exe"),
+        "hermes_launch_mode": "scheduled_task", "hermes_task_name": r"\Hermes Chat Gateway",
+    })
+    monkeypatch.setattr(backend, "identity", lambda pid: identity if pid == identity.pid else None)
+    waits = []
+    monkeypatch.setattr(backend, "_wait_for_scheduled_task_ready", lambda: waits.append(True))
+    atomic_json(tmp_path / "gateway.pid", record)
+    assert backend.discover("hermes") == identity
+    backend.stop("hermes", identity)
+    marker = read_json(tmp_path / ".gateway-planned-stop.json")
+    assert (marker["target_pid"], marker["target_start_time"]) == (identity.pid, record["start_time"])
+    assert waits == [True]
+    atomic_json(tmp_path / "gateway.pid", {**record, "start_time": record["start_time"] - 10})
+    assert backend.discover("hermes") is None
+    with pytest.raises(RuntimeError, match="进程身份"):
+        backend.stop("hermes", identity)
+
+
+def test_scheduled_hermes_launch_waits_for_observed_gateway(monkeypatch):
+    calls = []
+    monkeypatch.setattr("ai_workbench.windows.subprocess.run", lambda args, **kwargs:
+                        calls.append(args) or SimpleNamespace(returncode=0))
+    backend = WindowsProcesses({
+        "hermes_launch_mode": "scheduled_task", "hermes_task_name": r"\Hermes Chat Gateway",
+    })
+    assert backend.launch("hermes") is None
+    assert calls == [["schtasks.exe", "/Run", "/TN", r"\Hermes Chat Gateway"]]
+
+
+def test_commander_discovery_collapses_only_verified_threadpool_child(monkeypatch):
+    backend = WindowsProcesses({"node": "/runtime/node.exe"})
+    script = "/cache/@wonderwhy-er/desktop-commander/dist/index.js"
+    parent = Identity(10, "2026-12-05T15:00:00Z", "/runtime/node.exe", f'node "{script}" remote')
+    child_command = f'node "{script}" remote --desktop-commander-threadpool-launcher-pid=10'
+    child = Identity(11, "2026-12-05T15:00:01Z", "/runtime/node.exe", child_command, 10)
+    monkeypatch.setattr(backend, "_query", lambda _: [child, parent])
+    assert backend.discover("commander") == parent
+    unrelated = Identity(12, "2026-12-05T15:00:02Z", "/runtime/node.exe", child_command, 9)
+    monkeypatch.setattr(backend, "_query", lambda _: [child, unrelated, parent])
+    with pytest.raises(RuntimeError, match="多个匹配实例"):
+        backend.discover("commander")
+    reused_parent = Identity(10, "2026-12-05T15:00:02Z", parent.executable, parent.command)
+    monkeypatch.setattr(backend, "_query", lambda _: [child, reused_parent])
+    with pytest.raises(RuntimeError, match="多个匹配实例"):
+        backend.discover("commander")
+
+
 class Backend:
     def __init__(self):
         self.target = None

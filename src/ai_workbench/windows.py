@@ -7,7 +7,7 @@ import shlex
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Allow the provider's 180-second graceful drain plus CLI initialization.
 HERMES_STOP_COMMAND_TIMEOUT = 240
@@ -22,14 +22,22 @@ class Identity:
     created: str
     executable: str
     command: str
+    parent_pid: int = 0
 
     @classmethod
     def from_row(cls, row):
-        return cls(int(row["ProcessId"]), str(row["CreationDate"]), row.get("ExecutablePath") or "", row.get("CommandLine") or "")
+        return cls(int(row["ProcessId"]), str(row["CreationDate"]), row.get("ExecutablePath") or "",
+                   row.get("CommandLine") or "", int(row.get("ParentProcessId") or 0))
 
 
 def canonical(path: str) -> str:
     return os.path.normcase(str(Path(path).resolve()))
+
+
+def creation_seconds(value: str) -> float:
+    if value.startswith("/Date("):
+        return int(value.split("(", 1)[1].split(")", 1)[0]) / 1000
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
 def command_arguments(command: str) -> list[str]:
@@ -56,6 +64,9 @@ class WindowsProcesses:
     def __init__(self, config: dict):
         self.config = config
 
+    def _scheduled_hermes(self, tool: str) -> bool:
+        return tool == "hermes" and self.config.get("hermes_launch_mode") == "scheduled_task"
+
     def _query(self, script: str) -> list[Identity]:
         result = subprocess.run(
             [shutil.which("pwsh.exe") or "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; " + script],
@@ -69,7 +80,7 @@ class WindowsProcesses:
         return [Identity.from_row(row) for row in rows]
 
     def identity(self, pid: int) -> Identity | None:
-        rows = self._query(f"Get-CimInstance Win32_Process -Filter 'ProcessId = {int(pid)}' | Select-Object ProcessId,CreationDate,ExecutablePath,CommandLine | ConvertTo-Json -Compress")
+        rows = self._query(f"Get-CimInstance Win32_Process -Filter 'ProcessId = {int(pid)}' | Select-Object ProcessId,ParentProcessId,CreationDate,ExecutablePath,CommandLine | ConvertTo-Json -Compress")
         return rows[0] if rows else None
 
     def matches(self, tool: str, identity: Identity) -> bool:
@@ -108,16 +119,18 @@ class WindowsProcesses:
 
     def _hermes_record_matches(self, identity: Identity) -> bool:
         from .storage import read_json
-        record = read_json(Path(self.config["hermes_home"]) / "gateway.pid")
+        return self._hermes_identity_matches_record(
+            identity, read_json(Path(self.config["hermes_home"]) / "gateway.pid")
+        )
+
+    @staticmethod
+    def _hermes_identity_matches_record(identity: Identity, record: dict) -> bool:
         if record.get("pid") != identity.pid:
             return False
         expected_start = record.get("start_time")
         if expected_start is not None:
             try:
-                if identity.created.startswith("/Date("):
-                    actual_start = round(int(identity.created.split("(", 1)[1].split(")", 1)[0]) / 10)
-                else:
-                    actual_start = round(datetime.fromisoformat(identity.created.replace("Z", "+00:00")).timestamp() * 100)
+                actual_start = round(creation_seconds(identity.created) * 100)
                 if abs(actual_start - int(expected_start)) > 1:
                     return False
             except (ValueError, TypeError, OverflowError):
@@ -127,9 +140,28 @@ class WindowsProcesses:
         return record.get("kind") == "hermes-gateway"
 
     def discover(self, tool: str) -> Identity | None:
+        if self._scheduled_hermes(tool):
+            from .storage import read_json
+            record = read_json(Path(self.config["hermes_home"]) / "gateway.pid")
+            pid = record.get("pid")
+            if type(pid) is not int or pid <= 0 or type(record.get("start_time")) is not int:
+                return None
+            identity = self.identity(pid)
+            # Session 0 hides the image and command line from a standard user.
+            # The restricted profile's PID and creation time identify its gateway.
+            if identity and self._hermes_identity_matches_record(identity, record):
+                if not identity.executable or canonical(identity.executable) == canonical(self.config["hermes_pythonw"]):
+                    return identity
+            return None
         pattern = "@wonderwhy-er.*desktop-commander.*index\\.js.*remote" if tool == "commander" else "gateway\\s+run"
-        rows = self._query("Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(node|python|pythonw|hermes)\\.exe$' -and $_.CommandLine -match '" + pattern + "' } | Select-Object ProcessId,CreationDate,ExecutablePath,CommandLine | ConvertTo-Json -Compress")
+        rows = self._query("Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(node|python|pythonw|hermes)\\.exe$' -and $_.CommandLine -match '" + pattern + "' } | Select-Object ProcessId,ParentProcessId,CreationDate,ExecutablePath,CommandLine | ConvertTo-Json -Compress")
         matches = [row for row in rows if self.matches(tool, row)]
+        if tool == "commander":
+            parents = {row.pid: row for row in matches}
+            matches = [
+                row for row in matches
+                if not self._commander_threadpool_child(row, parents.get(row.parent_pid))
+            ]
         if tool == "hermes":
             recorded = [row for row in matches if self._hermes_record_matches(row)]
             if recorded:
@@ -138,7 +170,32 @@ class WindowsProcesses:
             raise RuntimeError("检测到多个匹配实例，无法安全选择控制目标")
         return matches[0] if matches else None
 
-    def launch(self, tool: str) -> subprocess.Popen:
+    @staticmethod
+    def _commander_threadpool_child(child: Identity, parent: Identity | None) -> bool:
+        if parent is None:
+            return False
+        try:
+            if creation_seconds(parent.created) > creation_seconds(child.created):
+                return False
+        except (ValueError, TypeError, OverflowError, OSError):
+            return False
+        args = command_arguments(child.command)
+        parent_args = command_arguments(parent.command)
+        return (
+            len(args) >= 4 and len(parent_args) >= 3
+            and f"--desktop-commander-threadpool-launcher-pid={parent.pid}" in args[3:]
+            and canonical(args[1]) == canonical(parent_args[1])
+        )
+
+    def launch(self, tool: str) -> subprocess.Popen | None:
+        if self._scheduled_hermes(tool):
+            result = subprocess.run(
+                ["schtasks.exe", "/Run", "/TN", self.config["hermes_task_name"]],
+                capture_output=True, timeout=15, creationflags=HIDDEN,
+            )
+            if result.returncode:
+                raise RuntimeError(f"无法启动 Hermes 计划任务（退出码 {result.returncode}）")
+            return None  # The scheduler owns the process. Observe the bound profile for readiness.
         if tool == "commander":
             command = f'"{os.environ.get("COMSPEC", "cmd.exe")}" /d /s /c ""{self.config["npx"]}" -y @wonderwhy-er/desktop-commander@latest remote"'
             env = dict(os.environ)
@@ -165,6 +222,20 @@ class WindowsProcesses:
             raise RuntimeError("目标进程未能停止")
 
     def stop(self, tool: str, identity: Identity) -> None:
+        if self._scheduled_hermes(tool):
+            from .storage import atomic_json, read_json
+            root = Path(self.config["hermes_home"])
+            record = read_json(root / "gateway.pid")
+            if self.identity(identity.pid) != identity or not self._hermes_identity_matches_record(identity, record):
+                raise RuntimeError("进程身份已变化，未执行停止")
+            if type(record.get("start_time")) is not int:
+                raise RuntimeError("Hermes 计划任务未记录进程启动时间")
+            atomic_json(root / ".gateway-planned-stop.json", {
+                "target_pid": identity.pid, "target_start_time": record["start_time"],
+                "stopper_pid": os.getpid(), "written_at": datetime.now(timezone.utc).isoformat(),
+            })
+            self._wait_for_scheduled_task_ready()
+            return
         if self.identity(identity.pid) != identity or not self.matches(tool, identity):
             raise RuntimeError("进程身份已变化，未执行停止")
         if tool == "commander":
@@ -181,3 +252,31 @@ class WindowsProcesses:
                 raise RuntimeError(f"Hermes 停止命令超时（{HERMES_STOP_COMMAND_TIMEOUT} 秒）；请核对后台状态后重试") from None
             if result.returncode and self.identity(identity.pid) is not None:
                 raise RuntimeError(f"Hermes 停止命令失败（退出码 {result.returncode}）")
+
+    def _wait_for_scheduled_task_ready(self) -> None:
+        script = """
+$ErrorActionPreference = 'Stop'
+$path = $env:MUTI_AI_HERMES_TASK
+$split = $path.LastIndexOf([char]92)
+$folder = if ($split -gt 0) { $path.Substring(0, $split) } else { '\\' }
+$name = $path.Substring($split + 1)
+$scheduler = New-Object -ComObject 'Schedule.Service'
+$scheduler.Connect()
+$tasks = $scheduler.GetFolder($folder)
+$deadline = [DateTime]::UtcNow.AddSeconds([int]$env:MUTI_AI_HERMES_STOP_SECONDS)
+do {
+    $state = $tasks.GetTask($name).State
+    if ($state -eq 3) { exit 0 }
+    if ($state -notin 2,4) { exit 1 }
+    Start-Sleep -Milliseconds 250
+} while ([DateTime]::UtcNow -lt $deadline)
+exit 1
+"""
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            env=dict(os.environ, MUTI_AI_HERMES_TASK=self.config["hermes_task_name"],
+                     MUTI_AI_HERMES_STOP_SECONDS=str(HERMES_STOP_COMMAND_TIMEOUT)),
+            capture_output=True, timeout=HERMES_STOP_COMMAND_TIMEOUT + 5, creationflags=HIDDEN,
+        )
+        if result.returncode:
+            raise RuntimeError("Hermes 计划任务尚未退出，暂时无法重新启动")

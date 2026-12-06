@@ -66,13 +66,20 @@ class ProcessLock:
 
 def load_config(path: Path) -> dict:
     config = read_json(path)
-    required = ("data_root", "pythonw", "npx", "node", "hermes_home", "hermes_pythonw", "hermes_exe")
+    scheduled = config.get("hermes_launch_mode") == "scheduled_task"
+    executables = ("pythonw", "npx", "node", "hermes_pythonw")
+    if scheduled:
+        if not isinstance(config.get("hermes_task_name"), str) or not config["hermes_task_name"].strip():
+            raise ValueError("Hermes 计划任务名称缺失")
+    else:
+        executables += ("hermes_exe",)
+    required = ("data_root", "hermes_home", *executables)
     if not all(isinstance(config.get(key), str) and config[key] for key in required):
         raise ValueError("本机配置缺失或格式不完整")
     for key in required:
         if not Path(config[key]).is_absolute():
             raise ValueError(f"配置 {key} 必须为绝对路径")
-    for key in ("pythonw", "npx", "node", "hermes_pythonw", "hermes_exe"):
+    for key in executables:
         if not Path(config[key]).is_file():
             raise ValueError(f"运行环境缺失：{key}")
     return config

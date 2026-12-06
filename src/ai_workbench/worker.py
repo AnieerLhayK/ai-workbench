@@ -106,7 +106,7 @@ class ToolWorker:
                 self.connection = "unknown"
                 self.initialized = False
                 self.launcher = self.backend.launch(self.tool)
-                self.launch_identity = self.backend.identity(self.launcher.pid)
+                self.launch_identity = self.backend.identity(self.launcher.pid) if self.launcher else None
                 if self.tool == "commander":
                     threading.Thread(target=self._output, args=(self.launcher.stdout, self.output_generation, self.output_complete), daemon=True).start()
             else:
@@ -182,8 +182,12 @@ class ToolWorker:
                 runtime = read_json(Path(self.config["hermes_home"]) / "gateway_state.json")
                 if runtime.get("pid") == identity.pid:
                     phase = runtime.get("gateway_state")
-                    platforms = runtime.get("platforms", {}).values()
-                    self.connection = "disconnected" if any(p.get("state") in ("disconnected", "error", "failed") for p in platforms if isinstance(p, dict)) else ("ready" if phase == "running" else "unknown")
+                    platforms = runtime.get("platforms", {})
+                    if self.config.get("hermes_launch_mode") == "scheduled_task":
+                        connected = all(platforms.get(channel, {}).get("state") == "connected" for channel in ("weixin", "qqbot"))
+                        self.connection = ("ready" if connected else "disconnected") if phase == "running" else "unknown"
+                    else:
+                        self.connection = "disconnected" if any(p.get("state") in ("disconnected", "error", "failed") for p in platforms.values() if isinstance(p, dict)) else ("ready" if phase == "running" else "unknown")
                     if phase == "startup_failed" and self.operation:
                         self._finish(self.operation["id"], running, "Hermes 启动失败，请检查其本机配置")
             if self.operation:
