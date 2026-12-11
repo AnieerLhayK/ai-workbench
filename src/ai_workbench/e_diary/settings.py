@@ -211,3 +211,53 @@ def style_resources(config, use_zf=False, warnings=None):
             texts.append(f"user-style 资源（{name}）：\n{value}")
             fingerprints["user-style/" + name] = digest(value)
     return "\n\n".join(texts), fingerprints
+
+
+def uses_cover_it(kind, scenario_text=""):
+    return kind in ("development", "work", "personal") or any(
+        term in scenario_text.lower() for term in ("阶段回顾", "阶段总结", "工作回顾", "retrospective", "stage review"))
+
+
+def writing_skill_resources(config, kind, warnings=None, scenario_text=""):
+    """Read explicitly configured local skill resources, never evidence roots."""
+    root_value = config.get("writing_skills_root", "").strip()
+    if not root_value:
+        if warnings is not None:
+            warnings.append("未配置写作技能目录；本次未加载 Cover It 和 Speaking Like A MAN")
+        return "", {}
+    root = Path(root_value)
+    if not root.is_absolute() or not root.is_dir():
+        raise DiaryError("写作技能目录无效：请检查 writing_skills_root")
+    paths = [
+        "skills/content/speaking-like-a-man/SKILL.md",
+        "skills/content/speaking-like-a-man/references/shared-expression.md",
+    ]
+    if uses_cover_it(kind, scenario_text):
+        paths += [
+            "skills/productivity/cover-it/SKILL.md",
+            "skills/content/speaking-like-a-man/references/scenarios/retrospective.md",
+            "skills/productivity/cover-it/references/scenarios/work-review.md",
+        ]
+    scenario_text = scenario_text.lower()
+    for terms, scenario in ((('讲解', '解释', '教学', 'teach', 'explain'), 'learning.md'),
+                            (('排障', '排查', '故障', 'debug', 'troubleshoot'), 'troubleshooting.md'),
+                            (('实验报告', 'experiment report', 'experimental report'), 'experiment-reports.md')):
+        if any(term in scenario_text for term in terms):
+            paths.append("skills/content/speaking-like-a-man/references/scenarios/" + scenario)
+    texts, fingerprints, total = [], {}, 0
+    for name in paths:
+        path = root / name
+        try:
+            if any(is_link(p) for p in [path, *path.parents]):
+                raise DiaryError(f"写作技能资源不能使用链接：{name}")
+            if path.stat().st_size > 250_000:
+                raise DiaryError(f"写作技能资源超过读取预算：{name}")
+            value = path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError) as error:
+            raise DiaryError(f"写作技能资源不可读取：{name}") from error
+        total += len(value.encode("utf-8"))
+        if total > 2_000_000:
+            raise DiaryError("写作技能资源超过读取预算")
+        texts.append(f"写作技能资源（{name}）：\n{value}")
+        fingerprints[name] = digest(value)
+    return "\n\n".join(texts), fingerprints

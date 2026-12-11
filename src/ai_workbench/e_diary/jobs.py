@@ -13,7 +13,7 @@ from PySide6.QtCore import QObject, Signal
 
 from .library import DiaryError, KINDS
 from .reports import chart_for
-from .settings import style_resources
+from .settings import style_resources, writing_skill_resources, uses_cover_it
 
 
 RETROSPECTIVE = """写给本人阅读的阶段回顾，以第二人称“你”为主要叙述对象；可以自然省略主语，不必每句重复称呼。
@@ -138,6 +138,20 @@ class GenerationJobs(QObject):
                     style, fingerprints = "演示模式，勿读取真实资料", {}
                 else:
                     style, fingerprints = style_resources(self.config, request.get("zf", request["kind"] == "personal"), style_warnings)
+                    scenario_text = request.get("prompt", "") + " " + json.dumps(request.get("topic", {}), ensure_ascii=False)
+                    skill_text, skill_fingerprints = writing_skill_resources(self.config, request["kind"], style_warnings, scenario_text)
+                    if skill_text:
+                        shared_key = "skills/content/speaking-like-a-man/references/shared-expression.md"
+                        for key in list(fingerprints):
+                            if re.fullmatch(r"user-style/shared/\d+/shared-expression\.md", key):
+                                if fingerprints[key] == skill_fingerprints[shared_key]:
+                                    label = key.removeprefix("user-style/")
+                                    style = re.sub(r"user-style 资源（" + re.escape(label) + r"）：\n.*?(?=\n\nuser-style 资源（|\Z)", "", style, flags=re.S)
+                                    del fingerprints[key]
+                                else:
+                                    style_warnings.append("user-style 中的共享规则内容不同，请确认是否需要重新同步")
+                        style = "已明确启用以下写作技能：Speaking Like A MAN" + (" 和 Cover It" if uses_cover_it(request["kind"], scenario_text) else "") + "。\n" + skill_text + "\n\n" + style
+                    fingerprints.update(skill_fingerprints)
                 # Only explicitly quoted absolute paths or standalone path lines are auto-detected.
                 prompt = request.get("prompt", "")
                 detected = re.findall(r'["“]([A-Za-z]:[\\/][^"”\r\n]+)["”]|^([A-Za-z]:[\\/][^\r\n]+)$', prompt, re.MULTILINE)

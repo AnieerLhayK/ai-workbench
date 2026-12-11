@@ -195,6 +195,20 @@ custom files fail rather than silently changing the requested discipline. The
 installer no longer requires an external prose file. Private character resources
 remain external and are not bundled.
 
+In a Workspace checkout, e-Diary loads the full Speaking Like A MAN entry and
+shared expression rules before each real generation. Development, work and
+personal reviews additionally load Cover It and both retrospective references.
+Topic reports explicitly requesting a stage review also load these references.
+Explicit requests containing recognized explanation, troubleshooting or experiment
+report keywords load the corresponding scenario before the tool-free model call.
+This is keyword matching, not complete detection of every equivalent expression.
+`writing_skills_root` explicitly selects the absolute Workspace root; evidence
+source roots are never treated as writing instructions. The resources remain local and Cover It is not included in the
+public package. When no root is available, generation retains the portable
+prose behavior and records a coverage warning. An explicitly configured invalid
+root or a missing required reference stops generation. Resource fingerprints
+are recorded with each summary. Demo never reads these resources.
+
 Every real generation rereads the selected prose file. Optional **user-style** uses
 an independent private mirror under `data_root/user-style`, never the external
 source directly. Settings shows the source, mirror availability and last sync.

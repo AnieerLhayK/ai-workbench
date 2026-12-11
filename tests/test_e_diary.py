@@ -1712,3 +1712,84 @@ def test_preferences_can_save_builtin_prose(qt_app, tmp_path):
         assert "绝对路径" in widget.message.text()
     finally:
         widget.close()
+
+
+def test_writing_skills_enter_each_generation_prompt(tmp_path):
+    from ai_workbench.e_diary.settings import writing_skill_resources
+    root = tmp_path / "workspace"
+    files = {
+        "skills/content/speaking-like-a-man/SKILL.md": "MAN entry",
+        "skills/content/speaking-like-a-man/references/shared-expression.md": "shared rules",
+        "skills/content/speaking-like-a-man/references/scenarios/retrospective.md": "retrospective rules",
+        "skills/productivity/cover-it/SKILL.md": "COVER entry",
+        "skills/productivity/cover-it/references/scenarios/work-review.md": "cover supplement",
+        "skills/content/speaking-like-a-man/references/scenarios/learning.md": "learning rules",
+        "skills/content/speaking-like-a-man/references/scenarios/troubleshooting.md": "troubleshooting rules",
+        "skills/content/speaking-like-a-man/references/scenarios/experiment-reports.md": "experiment rules",
+    }
+    for name, body in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    for kind in ("development", "work", "personal", "report"):
+        style, hashes = writing_skill_resources({"writing_skills_root": str(root)}, kind)
+        prompt = GenerationJobs._prompt(None, {"kind": kind, "start": "2026-01-01", "end": "2026-01-02"}, {"documents": []}, style)
+        assert "MAN entry" in prompt and "shared rules" in prompt
+        assert ("COVER entry" in prompt) == (kind != "report")
+        assert len(hashes) == (2 if kind == "report" else 5)
+    report_style, report_hashes = writing_skill_resources({"writing_skills_root": str(root)}, "report", scenario_text="阶段回顾")
+    assert "COVER entry" in report_style and len(report_hashes) == 5
+    mixed, hashes = writing_skill_resources({"writing_skills_root": str(root)}, "work", scenario_text="讲解并排查，编写实验报告")
+    assert all(value in mixed for value in ("learning rules", "troubleshooting rules", "experiment rules"))
+    assert len(hashes) == 8
+    (root / "skills/productivity/cover-it/references/scenarios/work-review.md").unlink()
+    with pytest.raises(DiaryError, match="写作技能资源不可读取"):
+        writing_skill_resources({"writing_skills_root": str(root)}, "work")
+    warnings = []
+    assert writing_skill_resources({}, "work", warnings) == ("", {})
+    assert warnings
+    with pytest.raises(DiaryError, match="写作技能目录无效"):
+        writing_skill_resources({"writing_skills_root": str(tmp_path / "missing")}, "work")
+    warnings = []
+    assert writing_skill_resources({"source_roots": [str(root)]}, "work", warnings) == ("", {})
+    oversized = root / "skills/content/speaking-like-a-man/SKILL.md"
+    oversized.write_text("x" * 250_001, encoding="utf-8")
+    with pytest.raises(DiaryError, match="超过读取预算"):
+        writing_skill_resources({"writing_skills_root": str(root)}, "work")
+
+
+@pytest.mark.parametrize("same_shared", [True, False])
+def test_generation_passes_installed_skills_to_provider(tmp_path, qt_app, monkeypatch, same_shared):
+    from ai_workbench.e_diary.library import digest
+    root, settings, library, sources, request = directory_fixture(tmp_path)
+    (root / "notes.md").write_text("合成实验进展", encoding="utf-8")
+    skills = tmp_path / "skill-root"
+    for name, text in {
+        "skills/content/speaking-like-a-man/SKILL.md": "MAN-INTEGRATION-MARKER",
+        "skills/content/speaking-like-a-man/references/shared-expression.md": "SHARED-INTEGRATION-MARKER",
+        "skills/content/speaking-like-a-man/references/scenarios/retrospective.md": "RETROSPECTIVE-INTEGRATION-MARKER",
+        "skills/productivity/cover-it/SKILL.md": "COVER-INTEGRATION-MARKER",
+        "skills/productivity/cover-it/references/scenarios/work-review.md": "SUPPLEMENT-INTEGRATION-MARKER",
+    }.items():
+        path = skills / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    mirror = "SHARED-INTEGRATION-MARKER" if same_shared else "OTHER-SHARED-MARKER"
+    monkeypatch.setattr("ai_workbench.e_diary.jobs.style_resources", lambda *args: ("prose\n\nuser-style 资源（shared/0/shared-expression.md）：\n" + mirror, {"user-style/shared/0/shared-expression.md": digest(mirror)}))
+    class Adapter:
+        def generate(self, prompt, directory, cancelled, progress):
+            self.prompt = prompt
+            return {"title": "合成回顾", "body": "实验继续进行。"}
+    adapter = Adapter()
+    config = {"data_root": str(library.root), "staging_root": str(tmp_path / "scratch"), "writing_skills_root": str(skills), "style_shared_roots": [str(skills / "skills/content/speaking-like-a-man/references")]}
+    jobs = GenerationJobs(adapter, sources, library, settings, Reports(settings), Cycles(settings), config)
+    jobs.submit({**request, "comparison": True})
+    until(qt_app, lambda: not jobs.state["pending"])
+    assert jobs.state["error"] is None
+    for marker in ("MAN-INTEGRATION-MARKER", "SHARED-INTEGRATION-MARKER", "RETROSPECTIVE-INTEGRATION-MARKER", "COVER-INTEGRATION-MARKER", "SUPPLEMENT-INTEGRATION-MARKER"):
+        assert marker in adapter.prompt
+    saved = library.read(jobs.state["entry_id"])
+    assert len(saved["provenance"]["style_fingerprints"]) == (5 if same_shared else 6)
+    assert adapter.prompt.count("SHARED-INTEGRATION-MARKER") == 1
+    assert ("OTHER-SHARED-MARKER" in adapter.prompt) == (not same_shared)
+    assert any("共享规则内容不同" in warning for warning in saved["provenance"]["warnings"]) == (not same_shared)
