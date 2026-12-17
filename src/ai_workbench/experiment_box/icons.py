@@ -3,6 +3,8 @@ from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QIcon, QPixmap, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
+from ..theme import theme
+
 PATHS = {
     "search": '<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/>',
     "edit": '<path d="m4 16 11-11 4 4-11 11-5 1zM13 7l4 4"/>',
@@ -13,7 +15,8 @@ PATHS = {
 }
 
 
-def icon(name, color="#eef1f5"):
+def icon(name, color=None):
+    color = color or theme("system").text
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="{color}" fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{PATHS[name]}</svg>'
     pixmap = QPixmap(48, 48)
     pixmap.fill(Qt.GlobalColor.transparent)

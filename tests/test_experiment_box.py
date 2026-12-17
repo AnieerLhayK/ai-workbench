@@ -35,8 +35,10 @@ def test_storage_roundtrip_search_edit_record_and_selection(tmp_path):
     assert store.trials() == [] and not path.exists()
     first = store.save(fields())
     second = store.save(fields(name="Pi", tags=["AI"], status="暂停"))
+    retired = store.save(fields(name="旧想法", tags=["原型"], status="已退役"))
     assert store.trials("ai")[0]["id"] == second
     assert store.trials(status="暂停")[0]["id"] == second
+    assert store.trials(status="已退役")[0]["id"] == retired
     assert store.trials("missing") == []
     assert store.trials()[0]["tags"] == ["本地"]
     store.save(fields(name="更新"), first)
@@ -52,7 +54,7 @@ def test_storage_roundtrip_search_edit_record_and_selection(tmp_path):
     assert trial["records"][-1]["paths"] == [reference]
     copy = restored.snapshot()
     copy["trials"].clear()
-    assert len(restored.trials()) == 2
+    assert len(restored.trials()) == 3
 
 
 @pytest.mark.parametrize("text", ["not json", "{}", '{"version":2,"trials":[]}', '{"version":1,"selected_id":"lost","trials":[]}'])
@@ -217,3 +219,62 @@ def test_config_allows_recording_without_terminal(tmp_path):
     assert load_config(config)["data_root"] == str(tmp_path)
     with pytest.raises(ValueError, match="terminal"):
         command_argv({}, CommandRequest("test", str(tmp_path), "echo x"))
+
+
+def test_retired_trials_collapse_by_default_and_link_with_search_filter_and_overview(qt_app, tmp_path):
+    store = TrialStore(tmp_path / "trials.json")
+    active_id = store.save(fields(name="活跃试验", status="试验中", tags=["活跃"]))
+    retired_id = store.save(fields(name="旧退役试验", status="已退役", tags=["退役"]))
+    store.record(active_id, "活跃进展", "继续", [])
+    store.record(retired_id, "退役结论", "无", [])
+    store.select(retired_id)
+
+    window = ExperimentWindow(store, ExperimentLauncher(ControlledAdapter()))
+    window.show()
+    QTest.qWait(50)
+
+    # Startup fallback to Overview when last-selected trial is retired; retired drawer stays collapsed.
+    assert window.current_id is None
+    assert window.heading.text() == "试验总览"
+    assert window.list.count() == 1
+    assert window.retired_toggle.isVisible()
+    assert "已退役（1）" in window.retired_toggle.text() and "▸" in window.retired_toggle.text()
+    assert not window.retired_list.isVisible()
+
+    # Overview recent records exclude retired trial records.
+    overview_texts = [window.records_layout.itemAt(i).widget().text() for i in range(1, window.records_layout.count())]
+    assert any("活跃进展" in text for text in overview_texts)
+    assert all("退役结论" not in text for text in overview_texts)
+
+    # Searching a retired trial updates collapsed counter without auto-expanding.
+    window.search.setText("旧退役")
+    assert window.list.count() == 0
+    assert window.retired_toggle.isVisible()
+    assert "已退役（1）" in window.retired_toggle.text()
+    assert not window.retired_list.isVisible()
+    assert "已收起 1 项已退役试验" in window.list_empty.text()
+
+    # Clicking toggle expands retired list and allows selecting/inspecting the retired trial.
+    window.retired_toggle.click()
+    assert window.retired_list.isVisible()
+    assert window.retired_list.count() == 1
+    assert "▾" in window.retired_toggle.text()
+    window.retired_list.setCurrentRow(0)
+    assert window.current_id == retired_id
+    assert window.heading.text() == "旧退役试验"
+    retired_texts = [window.records_layout.itemAt(i).widget().text() for i in range(1, window.records_layout.count())]
+    assert any("退役结论" in text for text in retired_texts)
+
+    # Collapsing while viewing a retired trial in 全部 mode falls back cleanly to Overview.
+    window.retired_toggle.click()
+    assert not window.retired_list.isVisible()
+    assert window.current_id is None
+    assert window.heading.text() == "试验总览"
+
+    # Explicit 已退役 filter shows retired trials directly in main list and hides toggle/drawer.
+    window.search.clear()
+    window.filter.setCurrentText("已退役")
+    assert window.list.count() == 1
+    assert not window.retired_toggle.isVisible()
+    assert not window.retired_list.isVisible()
+    window.close()

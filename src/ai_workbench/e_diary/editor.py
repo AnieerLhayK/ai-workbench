@@ -3,7 +3,7 @@ from copy import deepcopy
 from datetime import date
 from uuid import uuid4
 
-from PySide6.QtCore import QDate, Qt, QTimer, Signal
+from PySide6.QtCore import QDate, QTimer, Signal
 from PySide6.QtGui import QTextBlockFormat, QTextCursor
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QDateEdit,
     QPushButton, QLabel, QTextEdit, QTextBrowser, QStackedWidget, QComboBox, QDialog,
@@ -39,7 +39,8 @@ class Editor(QWidget):
         self.timer.setInterval(800)
         self.timer.timeout.connect(self.save)
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(28, 24, 28, 20)
+        outer.setContentsMargins(32, 28, 32, 20)
+        outer.setSpacing(10)
         header = QHBoxLayout()
         self.date = QDateEdit(QDate.currentDate())
         self.date.setDisplayFormat("yyyy-MM-dd")
@@ -90,19 +91,22 @@ class Editor(QWidget):
         self.stack = QStackedWidget()
         self.body = QTextEdit()
         self.body.setAcceptRichText(False)
-        self.body.setStyleSheet("QTextEdit { font-size:22px; }")
+        self.body.setObjectName("body")
         self.reading = QWidget()
         self.read_layout = QVBoxLayout(self.reading)
         self.read_layout.setContentsMargins(0, 0, 0, 0)
         self.preview = QTextBrowser()
-        self.preview.setStyleSheet("QTextBrowser { font-size:20px; border:0; padding:12px; }")
+        self.preview.setObjectName("reader")
         self.preview.setOpenExternalLinks(False)
         self.preview.setOpenLinks(False)
         self.read_layout.addWidget(self.preview, 1)
         self.chart = None
         self.stack.addWidget(self.body)
         self.stack.addWidget(self.reading)
-        outer.addWidget(self.stack, 1)
+        self.stack.setMaximumWidth(760)
+        column = QHBoxLayout()
+        column.addWidget(self.stack, 1)
+        outer.addLayout(column, 1)
         footer = QHBoxLayout()
         self.sources = QPushButton("查看依据")
         self.sources.clicked.connect(self.show_sources)

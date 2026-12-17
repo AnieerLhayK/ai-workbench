@@ -4,6 +4,8 @@ from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from pathlib import Path
 
+from ..theme import DARK, FONT_FAMILIES, LIGHT, Tokens, is_dark, theme  # noqa: F401 (re-exported)
+
 PATHS = {
     "diary": '<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>',
     "development": '<path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-12-2 18"/>',
@@ -17,8 +19,8 @@ PATHS = {
 }
 
 
-def icon(kind, color="#344254"):
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{PATHS.get(kind, PATHS["diary"])}</svg>'
+def icon(kind, color="#1c1b18"):
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{color}" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">{PATHS.get(kind, PATHS["diary"])}</svg>'
     pixmap = QPixmap(28, 28)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
@@ -27,50 +29,64 @@ def icon(kind, color="#344254"):
     return QIcon(pixmap)
 
 
-def is_dark(mode):
-    return mode == "dark" or (mode == "system" and QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark)
-
-
 def stylesheet(mode):
-    dark = is_dark(mode)
-    background, rail, text, muted, border, selected = (("#1e242d", "#181e26", "#edf1f7", "#a6b1c1", "#394453", "#293e58") if dark else
-        ("#ffffff", "#f2f5f8", "#202934", "#6d7989", "#d8dfe7", "#dcebf5"))
+    t = theme(mode)
+    fonts = ", ".join(f"'{name}'" for name in FONT_FAMILIES)
     check = (Path(__file__).resolve().parents[1] / "assets" / "check.svg").as_posix()
     return f"""
-    QWidget {{ background:{background}; color:{text}; font-family:'Microsoft YaHei UI','Segoe UI'; font-size:16px; }}
-    QMainWindow {{ background:{background}; }}
-    #cycleStatus {{ border-bottom:1px solid {border}; }}
+    QWidget {{ background:{t.bg}; color:{t.text}; font-family:{fonts}; font-size:16px; }}
+    QMainWindow {{ background:{t.bg}; }}
+    #cycleStatus {{ border-bottom:1px solid {t.border}; }}
     #cycleStatus QPushButton {{ padding:4px 10px; }}
-    #rail {{ background:{rail}; border-right:1px solid {border}; }}
-    #brand {{ font-size:24px; font-weight:600; background:transparent; padding:14px 6px 22px; }}
-    #rail QPushButton {{ background:transparent; text-align:left; padding:12px 14px; border:0; font-size:19px; border-radius:6px; }}
-    #rail QPushButton:checked {{ background:{selected}; color:{text}; }}
-    #rail QPushButton:hover {{ background:{selected}; }}
-    QPushButton {{ padding:8px 14px; border:1px solid {border}; border-radius:6px; background:{background}; }}
-    QPushButton:hover {{ background:{selected}; }}
-    QPushButton#settingsSection {{ background:{rail}; text-align:left; font-size:18px; font-weight:600; padding:10px 14px; }}
-    QLabel#settingsHeading {{ font-size:24px; font-weight:600; padding:0 0 4px; }}
-    QPushButton:disabled {{ color:{muted}; }}
+    #rail {{ background:{t.rail}; border-right:1px solid {t.border}; }}
+    #brand {{ font-size:22px; font-weight:700; background:transparent; padding:14px 0 22px; }}
+    #brandMark {{ background:{t.accent}; }}
+    #rail QPushButton {{ background:transparent; text-align:left; padding:11px 14px; border:0; font-size:17px; border-radius:8px; }}
+    #rail QPushButton:checked {{ background:{t.selected}; font-weight:700; }}
+    #rail QPushButton:hover {{ background:{t.selected}; color:{t.text}; }}
+    #rail QPushButton:pressed {{ background:{t.press}; color:{t.text}; }}
+    #railLine {{ background:{t.border}; border:0; max-height:1px; }}
+    QPushButton {{ padding:8px 16px; border:1px solid {t.border}; border-radius:8px; background:{t.rail}; }}
+    QPushButton:hover {{ background:{t.selected}; border-color:{t.muted}; }}
+    QPushButton:pressed {{ background:{t.press}; border-color:{t.muted}; }}
+    QPushButton:focus {{ border-color:{t.accent}; }}
+    QPushButton#settingsSection {{ background:transparent; border:0; border-radius:8px; text-align:left; font-size:17px; font-weight:700; padding:10px 12px; }}
+    QPushButton#settingsSection:hover {{ background:{t.selected}; }}
+    QPushButton#settingsSection:pressed {{ background:{t.press}; }}
+    QLabel#settingsHeading {{ font-size:24px; font-weight:700; padding:0 0 4px; }}
+    QPushButton:disabled {{ color:{t.muted}; border-color:{t.border}; }}
     QPushButton::menu-indicator {{ image:none; width:0; }}
-    QPushButton#primary, #rail QPushButton#primary {{ background:#397eaf; color:white; border:0; }}
-    QLineEdit, QDateEdit, QTimeEdit, QSpinBox, QComboBox {{ border:1px solid {border}; border-radius:5px; padding:8px; selection-background-color:#397eaf; }}
-    QTextEdit, QTextBrowser {{ border:1px solid {border}; border-radius:5px; padding:12px; font-size:17px; selection-background-color:#397eaf; }}
-    #title {{ font-size:40px; font-weight:600; border:0; padding:14px 0; }}
-    #heading {{ font-size:30px; font-weight:600; border:0; }}
-    #muted {{ color:{muted}; background:transparent; }}
-    #message {{ color:{'#f0c18b' if dark else '#93602d'}; padding:8px; }}
+    QPushButton#primary, #rail QPushButton#primary {{ background:{t.accent}; color:{t.on_accent}; border:0; border-radius:8px; font-weight:700; text-align:center; }}
+    QPushButton#primary:hover, #rail QPushButton#primary:hover {{ background:{t.accent_hover}; color:{t.on_accent}; }}
+    QPushButton#primary:pressed, #rail QPushButton#primary:pressed {{ background:{t.accent_press}; color:{t.on_accent}; }}
+    QPushButton#primary:disabled {{ background:{t.border}; color:{t.muted}; }}
+    QLineEdit, QDateEdit, QTimeEdit, QSpinBox, QComboBox {{ border:1px solid {t.border}; border-radius:8px; padding:8px 10px; selection-background-color:{t.accent}; selection-color:{t.on_accent}; }}
+    QLineEdit:focus, QDateEdit:focus, QTimeEdit:focus, QSpinBox:focus, QComboBox:focus {{ border:1px solid {t.accent}; }}
+    QLineEdit:hover, QDateEdit:hover, QTimeEdit:hover, QSpinBox:hover, QComboBox:hover {{ border-color:{t.muted}; }}
+    QComboBox::drop-down, QDateEdit::drop-down {{ border:0; width:22px; }}
+    QTextEdit, QTextBrowser {{ border:0; border-radius:0; padding:12px 4px; font-size:17px; selection-background-color:{t.accent}; selection-color:{t.on_accent}; }}
+    QTextEdit#body {{ font-size:22px; }}
+    QTextBrowser#reader {{ font-size:20px; padding:12px 4px; }}
+    #title {{ font-size:36px; font-weight:700; border:0; border-bottom:1px solid {t.border}; border-radius:0; padding:12px 0; }}
+    #title:focus {{ border:0; border-bottom:1px solid {t.accent}; }}
+    #heading {{ font-size:30px; font-weight:700; border:0; border-bottom:1px solid {t.border}; padding-bottom:10px; }}
+    #muted {{ color:{t.muted}; background:transparent; font-size:14px; }}
+    #message {{ color:{t.warn}; padding:8px 0; }}
     QListWidget {{ border:0; outline:0; padding:0; }}
-    QListWidget::item {{ padding:16px 10px; border-radius:6px; margin:3px 0; }}
-    QListWidget::item:selected {{ background:{selected}; color:{text}; }}
-    QTableWidget {{ border:1px solid {border}; gridline-color:{border}; selection-background-color:{selected}; }}
-    QHeaderView::section {{ background:{rail}; border:0; padding:10px; text-align:left; }}
-    QSplitter::handle {{ background:{border}; width:1px; }}
+    QListWidget::item {{ padding:16px 10px; border-radius:0; margin:0; }}
+    QListWidget::item:selected {{ background:{t.selected}; color:{t.text}; }}
+    QTableWidget {{ border:1px solid {t.border}; gridline-color:{t.border}; selection-background-color:{t.selected}; selection-color:{t.text}; }}
+    QHeaderView::section {{ background:{t.rail}; border:0; border-bottom:1px solid {t.text}; padding:10px; text-align:left; font-weight:700; }}
+    QSplitter::handle {{ background:{t.border}; width:1px; }}
     QScrollArea {{ border:0; }}
     QCheckBox {{ spacing:8px; }}
-    QCheckBox::indicator {{ width:18px; height:18px; border:1px solid {muted}; border-radius:3px; background:{background}; }}
-    QCheckBox::indicator:checked {{ background:#397eaf; border:1px solid #397eaf; image:url('{check}'); }}
+    QCheckBox::indicator {{ width:18px; height:18px; border:1px solid {t.muted}; border-radius:5px; background:{t.bg}; }}
+    QCheckBox::indicator:checked {{ background:{t.accent}; border:1px solid {t.accent}; image:url('{check}'); }}
     QTabWidget::pane {{ border:0; }}
     QTabBar::tab {{ padding:10px 18px; border-bottom:2px solid transparent; }}
-    QTabBar::tab:selected {{ border-bottom:2px solid #397eaf; color:#397eaf; }}
-    QToolTip {{ background:{rail}; color:{text}; border:1px solid {border}; }}
+    QTabBar::tab:selected {{ border-bottom:2px solid {t.accent}; color:{t.accent}; font-weight:700; }}
+    QToolTip {{ background:{t.rail}; color:{t.text}; border:1px solid {t.border}; }}
+    QMenu {{ border:1px solid {t.border}; border-radius:8px; padding:4px; }}
+    QMenu::item {{ padding:8px 18px; border-radius:6px; }}
+    QMenu::item:selected {{ background:{t.selected}; }}
     """

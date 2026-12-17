@@ -1718,14 +1718,14 @@ def test_writing_skills_enter_each_generation_prompt(tmp_path):
     from ai_workbench.e_diary.settings import writing_skill_resources
     root = tmp_path / "workspace"
     files = {
-        "skills/content/speaking-like-a-man/SKILL.md": "MAN entry",
-        "skills/content/speaking-like-a-man/references/shared-expression.md": "shared rules",
-        "skills/content/speaking-like-a-man/references/scenarios/retrospective.md": "retrospective rules",
-        "skills/productivity/cover-it/SKILL.md": "COVER entry",
-        "skills/productivity/cover-it/references/scenarios/work-review.md": "cover supplement",
-        "skills/content/speaking-like-a-man/references/scenarios/learning.md": "learning rules",
-        "skills/content/speaking-like-a-man/references/scenarios/troubleshooting.md": "troubleshooting rules",
-        "skills/content/speaking-like-a-man/references/scenarios/experiment-reports.md": "experiment rules",
+        "skills/internal/content/speaking-like-a-man/SKILL.md": "MAN entry",
+        "skills/internal/content/speaking-like-a-man/references/shared-expression.md": "shared rules",
+        "skills/internal/content/speaking-like-a-man/references/scenarios/retrospective.md": "retrospective rules",
+        "skills/internal/productivity/cover-it/SKILL.md": "COVER entry",
+        "skills/internal/productivity/cover-it/references/scenarios/work-review.md": "cover supplement",
+        "skills/internal/content/speaking-like-a-man/references/scenarios/learning.md": "learning rules",
+        "skills/internal/content/speaking-like-a-man/references/scenarios/troubleshooting.md": "troubleshooting rules",
+        "skills/internal/content/speaking-like-a-man/references/scenarios/experiment-reports.md": "experiment rules",
     }
     for name, body in files.items():
         path = root / name
@@ -1742,7 +1742,7 @@ def test_writing_skills_enter_each_generation_prompt(tmp_path):
     mixed, hashes = writing_skill_resources({"writing_skills_root": str(root)}, "work", scenario_text="讲解并排查，编写实验报告")
     assert all(value in mixed for value in ("learning rules", "troubleshooting rules", "experiment rules"))
     assert len(hashes) == 8
-    (root / "skills/productivity/cover-it/references/scenarios/work-review.md").unlink()
+    (root / "skills/internal/productivity/cover-it/references/scenarios/work-review.md").unlink()
     with pytest.raises(DiaryError, match="写作技能资源不可读取"):
         writing_skill_resources({"writing_skills_root": str(root)}, "work")
     warnings = []
@@ -1752,7 +1752,7 @@ def test_writing_skills_enter_each_generation_prompt(tmp_path):
         writing_skill_resources({"writing_skills_root": str(tmp_path / "missing")}, "work")
     warnings = []
     assert writing_skill_resources({"source_roots": [str(root)]}, "work", warnings) == ("", {})
-    oversized = root / "skills/content/speaking-like-a-man/SKILL.md"
+    oversized = root / "skills/internal/content/speaking-like-a-man/SKILL.md"
     oversized.write_text("x" * 250_001, encoding="utf-8")
     with pytest.raises(DiaryError, match="超过读取预算"):
         writing_skill_resources({"writing_skills_root": str(root)}, "work")
@@ -1765,11 +1765,11 @@ def test_generation_passes_installed_skills_to_provider(tmp_path, qt_app, monkey
     (root / "notes.md").write_text("合成实验进展", encoding="utf-8")
     skills = tmp_path / "skill-root"
     for name, text in {
-        "skills/content/speaking-like-a-man/SKILL.md": "MAN-INTEGRATION-MARKER",
-        "skills/content/speaking-like-a-man/references/shared-expression.md": "SHARED-INTEGRATION-MARKER",
-        "skills/content/speaking-like-a-man/references/scenarios/retrospective.md": "RETROSPECTIVE-INTEGRATION-MARKER",
-        "skills/productivity/cover-it/SKILL.md": "COVER-INTEGRATION-MARKER",
-        "skills/productivity/cover-it/references/scenarios/work-review.md": "SUPPLEMENT-INTEGRATION-MARKER",
+        "skills/internal/content/speaking-like-a-man/SKILL.md": "MAN-INTEGRATION-MARKER",
+        "skills/internal/content/speaking-like-a-man/references/shared-expression.md": "SHARED-INTEGRATION-MARKER",
+        "skills/internal/content/speaking-like-a-man/references/scenarios/retrospective.md": "RETROSPECTIVE-INTEGRATION-MARKER",
+        "skills/internal/productivity/cover-it/SKILL.md": "COVER-INTEGRATION-MARKER",
+        "skills/internal/productivity/cover-it/references/scenarios/work-review.md": "SUPPLEMENT-INTEGRATION-MARKER",
     }.items():
         path = skills / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1781,7 +1781,7 @@ def test_generation_passes_installed_skills_to_provider(tmp_path, qt_app, monkey
             self.prompt = prompt
             return {"title": "合成回顾", "body": "实验继续进行。"}
     adapter = Adapter()
-    config = {"data_root": str(library.root), "staging_root": str(tmp_path / "scratch"), "writing_skills_root": str(skills), "style_shared_roots": [str(skills / "skills/content/speaking-like-a-man/references")]}
+    config = {"data_root": str(library.root), "staging_root": str(tmp_path / "scratch"), "writing_skills_root": str(skills), "style_shared_roots": [str(skills / "skills/internal/content/speaking-like-a-man/references")]}
     jobs = GenerationJobs(adapter, sources, library, settings, Reports(settings), Cycles(settings), config)
     jobs.submit({**request, "comparison": True})
     until(qt_app, lambda: not jobs.state["pending"])

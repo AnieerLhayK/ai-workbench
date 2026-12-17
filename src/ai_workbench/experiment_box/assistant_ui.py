@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QPushButton, Q
 
 from .assistant import SHORTCUTS
 from .dialogs import text_label
-from .style import STYLE
+from .style import stylesheet
 from .model import FIELD_LABELS
 
 
@@ -158,7 +158,7 @@ class AssistantPanel(QWidget):
 class ApprovalDialog(QDialog):
     def __init__(self, receipt, service, config, parent=None):
         super().__init__(parent)
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(stylesheet())
         self.resize(900, 850)
         self.setMinimumSize(700, 600)
         self.reject_request = False

@@ -5,13 +5,12 @@ from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QRect
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
     QPushButton, QLineEdit, QComboBox, QListWidget, QListWidgetItem, QStackedWidget,
     QSplitter, QMessageBox, QFrame, QStyledItemDelegate, QStyleOptionViewItem, QStyle)
-from PySide6.QtGui import QGuiApplication, QFont, QColor
+from PySide6.QtGui import QGuiApplication, QFont, QColor, QPainter
 
 from .editor import Editor
 from .library import DiaryError, KINDS, period_label
 from .pages import Preferences, CyclePage, CycleStatus, SourcePage, ReportPage, heading, period_request
-from .style import stylesheet, icon, is_dark
-from ..app import PALETTES
+from .style import FONT_FAMILIES, stylesheet, icon, theme as make_theme
 
 
 class EntryDelegate(QStyledItemDelegate):
@@ -20,22 +19,33 @@ class EntryDelegate(QStyledItemDelegate):
         self.settings = settings
 
     def sizeHint(self, option, index):
-        return QSize(240, 112)
+        return QSize(240, 104)
 
     def paint(self, painter, option, index):
         lines = index.data(Qt.DisplayRole).split("\n", 2)
         painter.save()
         painter.setClipRect(option.rect)
-        dark = is_dark(self.settings.data["theme"])
+        tokens = make_theme(self.settings.data["theme"])
         if option.state & QStyle.State_Selected:
-            painter.fillRect(option.rect.adjusted(0, 2, 0, -2), QColor("#293e58" if dark else "#dcebf5"))
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(tokens.selected))
+            painter.drawRoundedRect(option.rect.adjusted(0, 3, 0, -3), 8, 8)
+            painter.setBrush(QColor(tokens.accent))
+            painter.drawRoundedRect(QRect(option.rect.x() + 1, option.rect.y() + 18, 3, option.rect.height() - 36), 1.5, 1.5)
+        elif option.state & QStyle.State_MouseOver:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(tokens.rail))
+            painter.drawRoundedRect(option.rect.adjusted(0, 3, 0, -3), 8, 8)
         for row, line in enumerate(lines):
-            font = QFont("Microsoft YaHei UI")
-            font.setPixelSize(17 if row == 1 else 14)
-            font.setWeight(QFont.DemiBold if row == 1 else QFont.Normal)
+            font = QFont()
+            font.setFamilies(FONT_FAMILIES)
+            font.setPixelSize(17 if row == 1 else 13)
+            font.setWeight(QFont.Bold if row == 1 else QFont.Normal)
             painter.setFont(font)
-            painter.setPen(QColor("#edf1f7" if dark else "#202934") if row == 1 else QColor("#a6b1c1" if dark else "#6d7989"))
-            rectangle = QRect(option.rect.x() + 12, option.rect.y() + 12 + row * 29, option.rect.width() - 24, 26)
+            painter.setPen(QColor(tokens.text if row == 1 else tokens.muted))
+            rectangle = QRect(option.rect.x() + 16, option.rect.y() + 12 + row * 26, option.rect.width() - 28, 24)
             painter.drawText(rectangle, Qt.AlignVCenter | Qt.AlignLeft, painter.fontMetrics().elidedText(line, Qt.ElideRight, rectangle.width()))
         painter.restore()
 
@@ -61,19 +71,27 @@ class DiaryWindow(QMainWindow):
         nav = QVBoxLayout(self.rail)
         nav.setContentsMargins(16, 18, 16, 18)
         nav.setSpacing(7)
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(10)
+        mark = QWidget()
+        mark.setObjectName("brandMark")
+        mark.setFixedSize(12, 12)
         brand = QLabel("e-Diary")
         brand.setObjectName("brand")
-        nav.addWidget(brand)
+        brand_row.addWidget(mark)
+        brand_row.addWidget(brand, 1)
+        nav.addLayout(brand_row)
         new = QPushButton("＋  新建日记")
         new.setObjectName("primary")
         new.clicked.connect(self.new_entry)
         nav.addWidget(new)
-        nav.addSpacing(14)
+        nav.addSpacing(16)
         self.navigation = {}
         for key in ("diary", "development", "work", "personal", "report"):
             if key == "personal":
                 line = QFrame()
                 line.setFrameShape(QFrame.HLine)
+                line.setObjectName("railLine")
                 nav.addWidget(line)
             button = QPushButton("  " + KINDS.get(key, "主题汇报"))
             button.setCheckable(True)
@@ -108,8 +126,8 @@ class DiaryWindow(QMainWindow):
         self.list_panel = QWidget()
         self.list_panel.setMinimumWidth(240)
         list_layout = QVBoxLayout(self.list_panel)
-        list_layout.setContentsMargins(22, 26, 22, 20)
-        list_layout.setSpacing(14)
+        list_layout.setContentsMargins(24, 28, 24, 20)
+        list_layout.setSpacing(16)
         self.list_heading = heading("日记")
         list_layout.addWidget(self.list_heading)
         self.search = QLineEdit()
@@ -183,12 +201,12 @@ class DiaryWindow(QMainWindow):
                 QMessageBox.warning(self, "主题保存失败", str(error))
                 return
         self.setStyleSheet(stylesheet(theme))
-        color = "#bdc9dc" if is_dark(theme) else "#344254"
+        tokens = make_theme(theme)
         for key, button in self.navigation.items():
-            button.setIcon(icon(key, color))
+            button.setIcon(icon(key, tokens.icon_color))
         if hasattr(self, "cycle_page"):
             for switch, _ in self.cycle_page.controls.values():
-                switch.colors = dict(PALETTES["dark" if is_dark(theme) else "light"], accent="#397eaf")
+                switch.colors = dict(off=tokens.muted, accent=tokens.accent)
                 switch.update()
         self.editor.update()
 

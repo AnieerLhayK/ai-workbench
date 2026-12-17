@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QLineEdit
                               QHBoxLayout, QPushButton)
 
 from .model import STATUSES, StoreError
-from .style import STYLE
+from .style import stylesheet
 
 
 class ErrorLabel(QLabel):
@@ -34,7 +34,7 @@ class TrialDialog(QDialog):
         self.expected_version = trial.get("revision", 1) if trial else None
         self.saved_id = None
         self.setWindowTitle("编辑试验" if trial else "新建试验")
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(stylesheet())
         self.resize(700, 780)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -110,7 +110,7 @@ class ResultDialog(QDialog):
         self.store, self.trial_id = store, trial["id"]
         self.expected_version = trial.get("revision", 1)
         self.setWindowTitle("记录结果 · " + trial["name"])
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(stylesheet())
         self.resize(650, 550)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 24)
@@ -153,7 +153,7 @@ class ConfirmDialog(QDialog):
     def __init__(self, request, parent=None):
         super().__init__(parent)
         self.setWindowTitle("确认启动试验")
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(stylesheet())
         self.resize(720, 440)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 24, 28, 24)

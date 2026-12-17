@@ -71,10 +71,9 @@ and offers a starting point for your own agent-assisted workspace.
 ## Use
 
 The configured desktop entry is **muti-ai**. One scrollable window groups tools
-under ChatGPT, Claude, Codex, Hermes and OpenCode, in that order. Expand ChatGPT
+under ChatGPT, Claude, Codex, and Hermes, in that order. Expand ChatGPT
 for Remote Desktop Commander, Hermes for Hermes Bot, or Claude/Codex for their
-terminal actions. OpenCode shows
-“暂无启动器” (no launcher). Several categories can stay open together.
+terminal actions. Several categories can stay open together.
 ChatGPT and Hermes start expanded; later openings restore the last selection.
 Collapsed headers still show live status and flag errors. Category headers
 support Tab focus and Enter/Space activation; collapsing does not control services.
@@ -192,8 +191,7 @@ and simulated tests. It has no provider credentials and starts no real services.
 
 An existing verified preview with identical inventory supports `export --refresh`.
 Run its explicit demo and tests independently. Category registration lives in
-the portable Catalog Module, without runtime host-platform discovery. OpenCode Web,
-installable releases and Pi integration remain future work. Claude Remote Control
+the portable Catalog Module, without runtime host-platform discovery. Installable releases and Pi integration remain future work. Claude Remote Control
 is not included. When Pi applications
 are actually added, their docs and this README must credit the upstream repository,
 explain the use and identify dependency licenses. No Pi application is included yet.

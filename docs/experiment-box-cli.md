@@ -44,7 +44,7 @@ reusing an ID for different content is refused. Read statuses are `read`.
 
 - **create**: `action`, `fields`. Name required; other fields default empty, tags
   to `[]`, status to `待开始`. Allowed: name, source, goal, tags, next_action, status.
-  Status values: `待开始`, `试验中`, `暂停`, `已完成`.
+  Status values: `待开始`, `试验中`, `暂停`, `已完成`, `已退役`.
 - **update**: `action`, `trial_id`, `expected_version`, `fields`. Read `show` first.
   Goal changes, setting `已完成` and multi-operation batches require native review.
 - **observe**: `action`, `trial_id`, `expected_version`, `result`, `next_action`,

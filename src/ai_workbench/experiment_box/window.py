@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, Q
 from .dialogs import TrialDialog, ResultDialog, ConfirmDialog, text_label
 from .launch import command_request
 from .model import STATUSES, StoreError, FIELD_LABELS
-from .style import STYLE
+from .style import stylesheet
+from ..theme import theme
 from .icons import icon
 from .service import ExperimentService
 from .assistant import AssistantJobs, CodexAssistant
@@ -44,11 +45,15 @@ class ExperimentWindow(QMainWindow):
         self.config, self.config_path = config or {}, config_path
         self.closed = False
         self.jobs = AssistantJobs(store, assistant_adapter or (CodexAssistant(self.config) if self.config.get("codex_cli") and not demo else None), self)
-        self.current_id = store.snapshot()["selected_id"]
+        snapshot = store.snapshot()
+        selected_id = snapshot["selected_id"]
+        selected_trial = next((t for t in snapshot["trials"] if t["id"] == selected_id), None)
+        self.current_id = None if (selected_trial and selected_trial["status"] == "已退役") else selected_id
+        self.retired_expanded = False
         self.setWindowTitle("个人试验盒")
         self.resize(1440, 1000)
         self.setMinimumSize(1000, 700)
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(stylesheet())
         root = QWidget()
         self.setCentralWidget(root)
         outer = QVBoxLayout(root)
@@ -77,19 +82,20 @@ class ExperimentWindow(QMainWindow):
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(285)
         left = QVBoxLayout(sidebar)
-        left.setContentsMargins(0, 22, 0, 0)
+        left.setContentsMargins(14, 22, 14, 0)
+        left.setSpacing(10)
         self.overview_button = button("⌂  总览", self.show_overview)
         self.overview_button.setCheckable(True)
         left.addWidget(self.overview_button)
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜索名称或标签")
         self.search.setAccessibleName("搜索名称或标签")
-        self.search.addAction(icon("search", "#a7afbb"), QLineEdit.ActionPosition.LeadingPosition)
+        self.search.addAction(icon("search", theme("system").muted), QLineEdit.ActionPosition.LeadingPosition)
         self.filter = QComboBox()
         self.filter.addItems(["全部", *STATUSES])
         self.filter.setAccessibleName("筛选试验状态")
         controls = QVBoxLayout()
-        controls.setContentsMargins(22, 0, 22, 14)
+        controls.setContentsMargins(0, 4, 0, 10)
         controls.setSpacing(12)
         controls.addWidget(self.search)
         controls.addWidget(self.filter)
@@ -97,10 +103,20 @@ class ExperimentWindow(QMainWindow):
         self.list = QListWidget()
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setAccessibleName("试验列表")
-        left.addWidget(self.list)
+        left.addWidget(self.list, 1)
         self.list_empty = text_label("", "muted")
         self.list_empty.setContentsMargins(24, 12, 24, 24)
         left.addWidget(self.list_empty)
+        self.retired_toggle = button("", self.toggle_retired)
+        self.retired_toggle.setAccessibleName("展开或收起已退役试验")
+        self.retired_toggle.hide()
+        left.addWidget(self.retired_toggle)
+        self.retired_list = QListWidget()
+        self.retired_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.retired_list.setAccessibleName("已退役试验列表")
+        self.retired_list.setMaximumHeight(280)
+        self.retired_list.hide()
+        left.addWidget(self.retired_list)
         body.addWidget(sidebar)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -129,7 +145,7 @@ class ExperimentWindow(QMainWindow):
         self.next_action.setAccessibleName("下一步")
         self.goal, self.source, self.tags = (text_label("") for _ in range(3))
         self.source.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.source.setStyleSheet("color: #61b9d0;")
+        self.source.setStyleSheet("color: " + theme("system").accent + ";")
         self.space = text_label("")
         for title, field, stretch in (("目标", self.goal, 2), ("下一步", self.next_action, 2), ("标签", self.tags, 1), ("试验空间", self.space, 1)):
             column = QVBoxLayout()
@@ -163,7 +179,7 @@ class ExperimentWindow(QMainWindow):
         actions = QHBoxLayout()
         self.launch_button = button("打开人工终端", self.start_trial)
         self.record_button = button("记录结果", self.record_result)
-        self.launch_button.setIcon(icon("play", "#10212a"))
+        self.launch_button.setIcon(icon("play", theme("system").on_accent))
         self.record_button.setIcon(icon("record"))
         actions.addWidget(self.launch_button)
         actions.addWidget(self.record_button)
@@ -204,6 +220,7 @@ class ExperimentWindow(QMainWindow):
         self.search.textChanged.connect(self.refresh_list)
         self.filter.currentTextChanged.connect(self.refresh_list)
         self.list.currentItemChanged.connect(self.select_trial)
+        self.retired_list.currentItemChanged.connect(self.select_trial)
         self.stop_observing = self.launcher.observe(self.dispatch_changed)
         self.refresh_list()
         self._revision = self.store.snapshot().get("revision", 0)
@@ -223,15 +240,13 @@ class ExperimentWindow(QMainWindow):
         trial_id = getattr(self, "displayed_id", self.current_id)
         return next((t for t in self.store.snapshot()["trials"] if t["id"] == trial_id), None)
 
-    def refresh_list(self):
-        visible = self.store.trials(self.search.text(), self.filter.currentText())
-        self.displayed_id = self.current_id if any(t["id"] == self.current_id for t in visible) else None
-        self.list.blockSignals(True)
-        self.list.clear()
-        for trial in visible:
+    def _populate_list(self, widget, trials):
+        widget.blockSignals(True)
+        widget.clear()
+        for trial in trials:
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, trial["id"])
-            self.list.addItem(item)
+            widget.addItem(item)
             row = QWidget()
             row.setStyleSheet("background: transparent;")
             content = QVBoxLayout(row)
@@ -242,26 +257,75 @@ class ExperimentWindow(QMainWindow):
             name.setStyleSheet("font-weight: 600;")
             title.addWidget(name, 1)
             state = text_label(trial["status"], "muted")
-            state.setStyleSheet("color: " + {"试验中": "#61b9d0", "暂停": "#d4b567", "已完成": "#8ec6a3"}.get(trial["status"], "#a7afbb") + ";")
+            tokens = theme("system")
+            state.setStyleSheet("color: " + {"试验中": tokens.accent, "暂停": tokens.warn, "已完成": tokens.ok}.get(trial["status"], tokens.muted) + "; background: transparent;")
             title.addWidget(state)
             content.addLayout(title)
             content.addWidget(text_label(trial["next_action"] or "填写下一步", "muted"))
             content.addWidget(text_label(" · ".join(trial["tags"]), "muted"))
             row.ensurePolished()
             item.setSizeHint(QSize(260, max(132, content.totalHeightForWidth(260))))
-            self.list.setItemWidget(item, row)
+            widget.setItemWidget(item, row)
             if trial["id"] == self.current_id:
-                self.list.setCurrentItem(item)
-        self.list.blockSignals(False)
+                widget.setCurrentItem(item)
+        widget.blockSignals(False)
+
+    def toggle_retired(self):
+        self.retired_expanded = not self.retired_expanded
+        if not self.retired_expanded and self.filter.currentText() == "全部":
+            current = next((t for t in self.store.snapshot()["trials"] if t["id"] == self.current_id), None)
+            if current and current["status"] == "已退役":
+                self.current_id = None
+        self.refresh_list()
+
+    def refresh_list(self):
+        selected_filter = self.filter.currentText()
+        matches = self.store.trials(self.search.text(), selected_filter)
+        if selected_filter == "全部":
+            active = [t for t in matches if t["status"] != "已退役"]
+            retired = [t for t in matches if t["status"] == "已退役"]
+            show_retired = bool(retired) and self.retired_expanded
+            visible = active + (retired if show_retired else [])
+            self.displayed_id = self.current_id if any(t["id"] == self.current_id for t in visible) else None
+            self._populate_list(self.list, active)
+            self.retired_toggle.setVisible(bool(retired))
+            self.retired_toggle.setText(f"已退役（{len(retired)}） {'▾' if self.retired_expanded else '▸'}")
+            self._populate_list(self.retired_list, retired if show_retired else [])
+            self.retired_list.setVisible(show_retired)
+            self.list_empty.setText(
+                "" if active or show_retired
+                else "尚无试验。可在总览助手输入 @新建试验，或点击手动新建。" if not self.store.snapshot()["trials"]
+                else f"当前无活跃试验（下方已收起 {len(retired)} 项已退役试验）" if retired
+                else "没有匹配的试验"
+            )
+        else:
+            visible = matches
+            self.displayed_id = self.current_id if any(t["id"] == self.current_id for t in visible) else None
+            self._populate_list(self.list, visible)
+            self._populate_list(self.retired_list, [])
+            self.retired_toggle.hide()
+            self.retired_list.hide()
+            self.list_empty.setText("" if visible else "尚无试验。可在总览助手输入 @新建试验，或点击手动新建。" if not self.store.snapshot()["trials"] else "没有匹配的试验")
         self.overview_button.setChecked(self.current_id is None)
         if self.current_id is None:
+            self.list.blockSignals(True)
             self.list.clearSelection()
-        self.list_empty.setText("" if visible else "尚无试验。可在总览助手输入 @新建试验，或点击手动新建。" if not self.store.snapshot()["trials"] else "没有匹配的试验")
+            self.list.blockSignals(False)
+            self.retired_list.blockSignals(True)
+            self.retired_list.clearSelection()
+            self.retired_list.blockSignals(False)
         self.show_trial()
 
     def select_trial(self, item, previous=None):
         if item is None:
             return
+        sender = self.sender()
+        other = self.retired_list if sender is self.list else self.list if sender is self.retired_list else None
+        if other is not None:
+            other.blockSignals(True)
+            other.clearSelection()
+            other.setCurrentItem(None)
+            other.blockSignals(False)
         selected = item.data(Qt.ItemDataRole.UserRole)
         try:
             self.store.select(selected)
@@ -305,7 +369,7 @@ class ExperimentWindow(QMainWindow):
             if item.widget():
                 item.widget().hide()
                 item.widget().deleteLater()
-        records = trial["records"] if trial else sorted([r | {"trial_name": t["name"]} for t in self.store.trials() for r in t["records"]], key=lambda r: r["at"])[-30:]
+        records = trial["records"] if trial else sorted([r | {"trial_name": t["name"]} for t in self.store.trials() if t["status"] != "已退役" for r in t["records"]], key=lambda r: r["at"])[-30:]
         self.records_layout.itemAt(0).widget().setText("历史记录" if trial else "最近更新")
         if not records:
             empty = text_label("尚无记录", "muted")

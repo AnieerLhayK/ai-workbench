@@ -17,7 +17,10 @@ reactivates the existing window for the same resolved data root.
    dispatch nor a zero exit code establishes completion of the trial's goal.
 
 Window: 1440×1000, minimum 1000×700; sidebar, scrollable reading/decision area and
-assistant pane. Narrow windows expose an assistant drawer. `@` opens five templates;
+assistant pane. Narrow windows expose an assistant drawer. In the default `全部`
+view, `已退役` trials collapse into a bottom sidebar drawer (`已退役（N） ▸`) and
+are excluded from Overview recent records; selecting `已退役` in the status filter
+shows them directly. `@` opens five templates;
 Ctrl+Enter sends, Escape hides the menu, arrows/Enter select. Attachments belong to
 one request. Drafts survive trial switches and external updates. Failed saves keep
 manual forms open; cancelling forms writes nothing.

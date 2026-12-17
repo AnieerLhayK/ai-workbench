@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPdfWriter, QTextDocu
 from PySide6.QtSvg import QSvgGenerator
 
 from .library import DiaryError, atomic_text
+from .style import theme
 
 NOTICE = "e-Diary 不具备脱敏能力，请使用其他工具处理后再展示。"
 FORMATS = {".md", ".txt", ".csv", ".json", ".html", ".pdf", ".png", ".svg"}
@@ -36,8 +37,9 @@ def chart_for(bundle):
 def paint_chart(device, chart, *, dark=False, width=900, height=260):
     painter = QPainter(device)
     painter.setRenderHint(QPainter.Antialiasing)
-    painter.fillRect(0, 0, width, height, QColor("#1e242d" if dark else "#ffffff"))
-    painter.setPen(QColor("#b5bfce" if dark else "#617080"))
+    tokens = theme("dark" if dark else "light")
+    painter.fillRect(0, 0, width, height, QColor(tokens.bg))
+    painter.setPen(QColor(tokens.muted))
     painter.setFont(QFont("Microsoft YaHei UI", 13, QFont.Bold))
     painter.drawText(QRectF(20, 8, width / 2, 26), chart["title"])
     painter.setFont(QFont("Microsoft YaHei UI", 10))
@@ -45,10 +47,12 @@ def paint_chart(device, chart, *, dark=False, width=900, height=260):
     values = chart["values"]
     peak = max([1, *values])
     spacing = (width - 80) / max(1, len(values))
+    painter.setPen(QColor(tokens.text))
     painter.drawLine(40, height - 42, width - 20, height - 42)
+    painter.setPen(QColor(tokens.muted))
     for i, value in enumerate(values):
         x, bar_height = 45 + i * spacing, (height - 100) * value / peak
-        painter.fillRect(QRectF(x, height - 43 - bar_height, spacing * .65, bar_height), QColor("#409c91"))
+        painter.fillRect(QRectF(x, height - 43 - bar_height, spacing * .65, bar_height), QColor(tokens.accent))
         painter.drawText(QRectF(x, height - 68 - bar_height, spacing * .65, 22), 0x84, str(value))
         painter.drawText(QRectF(x - 8, height - 34, spacing, 25), 0x84, chart["labels"][i])
     painter.end()

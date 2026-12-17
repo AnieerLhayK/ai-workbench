@@ -237,6 +237,8 @@
     "distribution/e-chatter/README.md.in",
     "distribution/e-chatter/README.zh-CN.md.in",
     "distribution/e-chatter/release-verification.md",
-    "src/ai_workbench/e_diary/prose.md"
+    "src/ai_workbench/e_diary/prose.md",
+    "src/ai_workbench/theme.py",
+    "tests/test_e_diary_theme.py"
   ]
 }

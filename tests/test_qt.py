@@ -141,19 +141,15 @@ def test_categories_empty_multiple_expansion_and_keyboard_no_requests(qt_app):
     window.show()
     qt_app.processEvents()
     try:
-        assert [group.category.title for group in window.groups.values()] == ["ChatGPT", "Claude", "Codex", "Hermes", "OpenCode"]
+        assert [group.category.title for group in window.groups.values()] == ["ChatGPT", "Claude", "Codex", "Hermes"]
         assert {key for key, group in window.groups.items() if group.header.isChecked()} == {"chatgpt", "hermes"}
-        for key in ("claude", "codex", "opencode"):
+        for key in ("claude", "codex"):
             group = window.groups[key]
             window.scroll.ensureWidgetVisible(group.header)
             QTest.mouseClick(group.header, Qt.MouseButton.LeftButton)
             assert group.body.isVisible()
-            if key == "opencode":
-                assert group.empty.text() == "暂无启动器"
-                assert not group.rows
-            else:
-                assert len(group.rows) == 1
-                assert len(group.rows[0].buttons) == 2
+            assert len(group.rows) == 1
+            assert len(group.rows[0].buttons) == 2
         header = window.groups["chatgpt"].header
         window.scroll.ensureWidgetVisible(header)
         header.setFocus()

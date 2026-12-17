@@ -21,7 +21,6 @@ CATEGORIES = (
     Category("claude", "Claude", (Launcher("claude", "Claude Code", "terminal"),)),
     Category("codex", "Codex", (Launcher("codex", "Codex CLI", "terminal"),)),
     Category("hermes", "Hermes", (Launcher("hermes", "Hermes Bot"),)),
-    Category("opencode", "OpenCode"),
 )
 LAUNCHERS = tuple(launcher for category in CATEGORIES for launcher in category.launchers)
 SERVICE_LAUNCHERS = tuple(launcher for launcher in LAUNCHERS if launcher.kind == "service")

@@ -141,7 +141,7 @@ class GenerationJobs(QObject):
                     scenario_text = request.get("prompt", "") + " " + json.dumps(request.get("topic", {}), ensure_ascii=False)
                     skill_text, skill_fingerprints = writing_skill_resources(self.config, request["kind"], style_warnings, scenario_text)
                     if skill_text:
-                        shared_key = "skills/content/speaking-like-a-man/references/shared-expression.md"
+                        shared_key = "skills/internal/content/speaking-like-a-man/references/shared-expression.md"
                         for key in list(fingerprints):
                             if re.fullmatch(r"user-style/shared/\d+/shared-expression\.md", key):
                                 if fingerprints[key] == skill_fingerprints[shared_key]:

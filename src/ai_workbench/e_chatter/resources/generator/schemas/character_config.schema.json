@@ -143,10 +143,6 @@
       "minimum": 0,
       "maximum": 500
     },
-    "generate_opencode_skill": {
-      "type": "boolean",
-      "description": "Deprecated compatibility field. The generated package is platform-neutral; this value no longer selects build behavior."
-    },
     "generate_reports": {
       "type": "boolean"
     },

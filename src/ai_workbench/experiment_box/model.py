@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from ..storage import atomic_json, ProcessLock
 
-STATUSES = ("待开始", "试验中", "暂停", "已完成")
+STATUSES = ("待开始", "试验中", "暂停", "已完成", "已退役")
 TEXT_FIELDS = ("name", "source", "goal", "directory", "command", "next_action", "status")
 FIELD_LABELS = {"name": "名称", "source": "来源链接", "goal": "试验目标", "directory": "工作目录",
                 "command": "PowerShell 命令", "next_action": "下一步", "status": "状态", "tags": "标签"}

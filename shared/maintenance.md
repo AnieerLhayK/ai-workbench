@@ -35,7 +35,7 @@ additionally requires browser interaction checks before native bridge checks.
 Always distinguish simulated evidence from actual service readiness. The native
 window groups tools using the portable read-only Catalog Module. ChatGPT owns
 Commander, Hermes owns Hermes Bot; Claude and Codex provide project terminal
-actions, and OpenCode has no launcher. Catalog holds launcher collections with
+actions. Catalog holds launcher collections with
 explicit service/terminal kinds. Collapse only hides presentation: keep one
 Controller per service launcher and continue
 observing hidden rows and header summaries. Theme and expansion settings persist externally and must

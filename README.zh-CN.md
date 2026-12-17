@@ -56,9 +56,8 @@ Issues 开放反馈，不承诺通用支持；外部 PR 先迁回 Workspace 审�
 ## 使用
 
 本机桌面入口为 **muti-ai**。同一可滚动窗口依次显示 ChatGPT、Claude、Codex、
-Hermes、OpenCode 折叠分类。展开 ChatGPT 查看 Remote Desktop Commander，
-展开 Hermes 查看 Hermes Bot，展开 Claude／Codex 查看终端操作；OpenCode 显示
-“暂无启动器”。允许同时展开多个分类。
+Hermes 折叠分类。展开 ChatGPT 查看 Remote Desktop Commander，
+展开 Hermes 查看 Hermes Bot，展开 Claude／Codex 查看终端操作。允许同时展开多个分类。
 首次展开 ChatGPT、Hermes，之后记住上次选择；收起的标题继续显示状态和错误提示。
 分类标题支持 Tab 聚焦和 Enter、Space 操作，折叠不会控制服务。打开窗口读取当前状态，
 关闭窗口保留服务及已提交的操作；重复打开唤回现有窗口。
@@ -155,7 +154,7 @@ Windows CI 使用 Python 3.13、PySide6 6.9.2 和 Qt offscreen 执行边界检�
 
 已有预览通过检查且清单相同时，可用 `export --refresh` 更新。导出目录独立运行
 显式模拟模式和测试。分类在可移植 Catalog Module 中登记，不在运行时发现宿主平台。
-OpenCode Web、安装包与 Pi 接入留待后续，Claude Remote Control 不在本版范围。
+安装包与 Pi 接入留待后续，Claude Remote Control 不在本版范围。
 当前没有 Pi 应用；实际加入后，会在对应应用
 文档与本 README 注明上游仓库、用途和适用依赖许可。
 

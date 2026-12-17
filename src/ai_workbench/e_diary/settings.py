@@ -229,21 +229,21 @@ def writing_skill_resources(config, kind, warnings=None, scenario_text=""):
     if not root.is_absolute() or not root.is_dir():
         raise DiaryError("写作技能目录无效：请检查 writing_skills_root")
     paths = [
-        "skills/content/speaking-like-a-man/SKILL.md",
-        "skills/content/speaking-like-a-man/references/shared-expression.md",
+        "skills/internal/content/speaking-like-a-man/SKILL.md",
+        "skills/internal/content/speaking-like-a-man/references/shared-expression.md",
     ]
     if uses_cover_it(kind, scenario_text):
         paths += [
-            "skills/productivity/cover-it/SKILL.md",
-            "skills/content/speaking-like-a-man/references/scenarios/retrospective.md",
-            "skills/productivity/cover-it/references/scenarios/work-review.md",
+            "skills/internal/productivity/cover-it/SKILL.md",
+            "skills/internal/content/speaking-like-a-man/references/scenarios/retrospective.md",
+            "skills/internal/productivity/cover-it/references/scenarios/work-review.md",
         ]
     scenario_text = scenario_text.lower()
     for terms, scenario in ((('讲解', '解释', '教学', 'teach', 'explain'), 'learning.md'),
                             (('排障', '排查', '故障', 'debug', 'troubleshoot'), 'troubleshooting.md'),
                             (('实验报告', 'experiment report', 'experimental report'), 'experiment-reports.md')):
         if any(term in scenario_text for term in terms):
-            paths.append("skills/content/speaking-like-a-man/references/scenarios/" + scenario)
+            paths.append("skills/internal/content/speaking-like-a-man/references/scenarios/" + scenario)
     texts, fingerprints, total = [], {}, 0
     for name in paths:
         path = root / name

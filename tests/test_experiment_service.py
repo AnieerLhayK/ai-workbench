@@ -99,6 +99,17 @@ def test_completed_trial_routine_update_does_not_require_second_completion(tmp_p
     assert submit(app, update(trial_id, 2, tags=["已归档"]), request_id="tag")["status"] == "applied"
 
 
+def test_retired_status_supported_by_service_and_cli(tmp_path):
+    app = service(tmp_path)
+    trial_id = create(app, "待退役试验")
+    request = dict(request_id="retire-1", operations=[update(trial_id, 1, status="已退役", next_action="无（已退役）")])
+    result = dispatch(app, ["apply", "--json", "-"], StringIO(json.dumps(request)))
+    assert result["status"] == "applied"
+    shown = dispatch(app, ["show", trial_id], StringIO())["trial"]
+    assert shown["status"] == "已退役"
+    assert shown["next_action"] == "无（已退役）"
+
+
 @pytest.mark.parametrize("reference", [WINDOWS_ROOT + "secret", "C:secret", "../secret", "a/../../secret", "\\\\server\\share", "/root", "a:stream", "a//b", "a/./b", "NUL.txt", "a. /x", "foo/CON"])
 def test_logical_reference_rejects_escapes(reference):
     with pytest.raises(StoreError):
