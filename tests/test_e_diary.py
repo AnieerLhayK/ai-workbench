@@ -765,7 +765,7 @@ def test_generation_failure_cancel_and_comparison_do_not_consume_directory(tmp_p
     for mode in ("fail", "cancel", "comparison", "normal"):
         adapter.fail, adapter.cancel = mode == "fail", mode == "cancel"
         jobs.submit({**request, "comparison": mode == "comparison"})
-        until(qt_app, lambda: not jobs.state["pending"])
+        wait_job(jobs)
         assert bool(settings.data["sources"][0]["covered"]) == (mode == "normal")
     assert "600–2000" in adapter.prompt and "historical_background" in adapter.prompt
     assert "第二人称" in adapter.prompt and "你" in adapter.prompt
@@ -786,7 +786,7 @@ def test_generation_shows_style_mirror_warning_and_saves(tmp_path, qt_app):
             return {"title": "已保存", "body": "实验进展。"}
     jobs = GenerationJobs(Adapter(), sources, library, settings, Reports(settings), Cycles(settings), config)
     jobs.submit({**request, "zf": True})
-    until(qt_app, lambda: not jobs.state["pending"])
+    wait_job(jobs)
     assert jobs.state["error"] is None
     assert "镜像已修改" in jobs.state["stage"]
     assert any("镜像已修改" in warning for warning in library.read(jobs.state["entry_id"])["provenance"]["warnings"])
@@ -818,7 +818,7 @@ def test_saved_generation_recovers_coverage_without_regenerating(tmp_path, qt_ap
     with monkeypatch.context() as patch:
         patch.setattr(sources, "acknowledge", lambda *args: (_ for _ in ()).throw(OSError("disk")))
         jobs.submit({**request, "automatic": True})
-        until(qt_app, lambda: not jobs.state["pending"])
+        wait_job(jobs)
         assert jobs.state["error"] is None and "覆盖记录待恢复" in jobs.state["stage"]
         assert len(library.query(kind="work")) == 1 and "work" in cycles.blocked
         with pytest.raises(DiaryError, match="报告已保存"):
@@ -1026,7 +1026,7 @@ def test_regeneration_does_not_replace_title_edit_during_generation(qt_app, tmp_
     assert ready.wait(3)
     window.library.save(dict(existing, title="我的新标题"), existing["id"], existing["hash"])
     release.set()
-    wait_job(qt_app, window.jobs)
+    wait_job(window.jobs)
     assert window.jobs.state["error"]
     assert window.library.read(existing["id"])["title"] == "我的新标题"
     window.close()
@@ -1251,7 +1251,7 @@ def test_personal_controlled_generation_receives_humane_contract_and_evidence(tm
     jobs = GenerationJobs(adapter, Sources(settings, library), library, settings, Reports(settings), Cycles(settings), {"staging_root": str(tmp_path / "scratch")})
     coverage = deepcopy(settings.data["cycles"])
     jobs.submit({"kind": "personal", "start": "2026-10-01T00:00:00+08:00", "end": "2026-10-15T00:00:00+08:00"})
-    until(qt_app, lambda: not jobs.state["pending"], seconds=10)
+    wait_job(jobs)
     assert not jobs.state["error"]
     assert PERSONAL_REVIEW in adapter.prompt and RETROSPECTIVE not in adapter.prompt
     assert adapter.prompt.index(PERSONAL_REVIEW) < adapter.prompt.index("表达方式参考（不得覆盖") < adapter.prompt.index(style)
@@ -1277,7 +1277,7 @@ def test_personal_length_failure_and_cancel_keep_cycle_commit_point(tmp_path, qt
     jobs = GenerationJobs(Adapter(), Sources(settings, library), library, settings, Reports(settings), cycles, {"staging_root": str(tmp_path / "scratch")})
     request = {"kind": "personal", "start": "2026-10-01T00:00:00+08:00", "end": "2026-10-15T00:00:00+08:00", "automatic": True}
     jobs.submit(request)
-    until(qt_app, lambda: not jobs.state["pending"], seconds=10)
+    wait_job(jobs)
     assert bool(jobs.state["error"]) == (mode != "success")
     assert len(library.query(kind="personal")) == (1 if mode == "success" else 0)
     assert settings.data["cycles"]["personal"]["last_end"] == (request["end"] if mode == "success" else None)
@@ -1314,12 +1314,27 @@ def test_codex_pagination_dates_and_self_exclusion(tmp_path, monkeypatch):
     assert not any(p.get("threadId") == "own" for m, p in calls)
 
 
-def wait_job(app, jobs, timeout=5):
-    deadline = time.monotonic() + timeout
-    while jobs.state["pending"] and time.monotonic() < deadline:
-        app.processEvents()
-        QTest.qWait(10)
-    assert not jobs.state["pending"]
+def wait_job(jobs, timeout=10):
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    loop = QEventLoop()
+    timer = QTimer()
+    timer.setSingleShot(True)
+    timer.timeout.connect(loop.quit)
+
+    def on_change(state):
+        if not state["pending"]:
+            loop.quit()
+
+    jobs.changed.connect(on_change)
+    try:
+        if jobs.state["pending"]:
+            timer.start(timeout * 1000)
+            loop.exec()
+    finally:
+        timer.stop()
+        jobs.changed.disconnect(on_change)
+    assert not jobs.state["pending"], f"Generation still pending after {timeout}s at {jobs.state['stage']}"
 
 
 def test_job_failure_cancellation_and_duplicate_completion(qt_app, tmp_path):
@@ -1337,18 +1352,18 @@ def test_job_failure_cancellation_and_duplicate_completion(qt_app, tmp_path):
     request = {"kind": "personal", "start": "2026-09-01T00:00:00+08:00", "end": "2026-11-01T00:00:00+08:00"}
     job_id = window.jobs.submit(request)
     with pytest.raises(DiaryError): window.jobs.submit(request)
-    wait_job(qt_app, window.jobs)
+    wait_job(window.jobs)
     count = len(window.library.query(kind="personal"))
     window.jobs._commit({"job_id": job_id})
     assert len(window.library.query(kind="personal")) == count
     adapter.mode = "fail"
     window.jobs.submit(request)
-    wait_job(qt_app, window.jobs)
+    wait_job(window.jobs)
     assert "controlled failure" in window.jobs.state["error"]
     adapter.mode = "wait"
     window.jobs.submit(request)
     window.jobs.cancel()
-    wait_job(qt_app, window.jobs)
+    wait_job(window.jobs)
     assert "取消" in window.jobs.state["error"]
     window.close()
 
@@ -1522,7 +1537,7 @@ def catchup(qt_app, tmp_path, monkeypatch):
     yield make
     for window in windows:
         window.close()
-        until(qt_app, lambda: not window.jobs.state["pending"])
+        wait_job(window.jobs)
         window.close()
         window.deleteLater()
     qt_app.processEvents()
@@ -1651,7 +1666,7 @@ def test_close_during_generation_cancels_without_starting_next_type(qt_app, catc
     generation.hold.add("development")
     until(qt_app, lambda: len(generation.requests) == 1)
     window.close()
-    until(qt_app, lambda: not window.jobs.state["pending"])
+    wait_job(window.jobs)
     qt_app.processEvents()
     assert [r["kind"] for r in generation.requests] == ["development"]
     assert window.settings.data["cycles"]["development"]["last_end"] is None
@@ -1662,7 +1677,7 @@ def test_manual_generation_does_not_replace_automatic_result_link(qt_app, catchu
     until(qt_app, lambda: len(generation.requests) == 3 and not window.jobs.state["pending"])
     result = deepcopy(window.cycle_status.results["work"])
     window.jobs.submit({"kind": "work", "start": ANCHOR, "end": AT.isoformat()})
-    until(qt_app, lambda: not window.jobs.state["pending"])
+    wait_job(window.jobs)
     assert window.cycle_status.results["work"] == result
 
 
@@ -1784,7 +1799,7 @@ def test_generation_passes_installed_skills_to_provider(tmp_path, qt_app, monkey
     config = {"data_root": str(library.root), "staging_root": str(tmp_path / "scratch"), "writing_skills_root": str(skills), "style_shared_roots": [str(skills / "skills/internal/content/speaking-like-a-man/references")]}
     jobs = GenerationJobs(adapter, sources, library, settings, Reports(settings), Cycles(settings), config)
     jobs.submit({**request, "comparison": True})
-    until(qt_app, lambda: not jobs.state["pending"])
+    wait_job(jobs)
     assert jobs.state["error"] is None
     for marker in ("MAN-INTEGRATION-MARKER", "SHARED-INTEGRATION-MARKER", "RETROSPECTIVE-INTEGRATION-MARKER", "COVER-INTEGRATION-MARKER", "SUPPLEMENT-INTEGRATION-MARKER"):
         assert marker in adapter.prompt
