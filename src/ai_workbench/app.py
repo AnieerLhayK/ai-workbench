@@ -371,8 +371,16 @@ class Workbench(QMainWindow):
         self.ci_button.clicked.connect(self.open_ci)
         self.ci_button.setEnabled(demo or preferences is not None)
         project_line.addWidget(self.ci_button)
+        self.projections_button = QPushButton("投影库")
+        self.projections_button.setObjectName("launchButton")
+        self.projections_button.clicked.connect(self.open_projections)
+        project_line.addWidget(self.projections_button)
         self.ci_demo = demo
         self.ci_window = None
+        self.projections_window = None
+        self.workspace_root = preference_values.get("workspace_root", "")
+        if not isinstance(self.workspace_root, str):
+            self.workspace_root = ""
         layout.addLayout(project_line)
         self.project_hint = QLabel()
         self.project_hint.setObjectName("status")
@@ -438,9 +446,42 @@ class Workbench(QMainWindow):
         self.ci_window.raise_()
         self.ci_window.activateWindow()
 
+    def open_projections(self):
+        from .projections.backend import DemoProjectionAdapter
+        from .projections.window import ProjectionDashboardWindow, load_host_backend
+        if self.projections_window is None:
+            backend = None
+            demo = self.ci_demo
+            if not demo:
+                candidate = Path(self.workspace_root) if self.workspace_root else (Path(self.project) if self.project else None)
+                backend = load_host_backend(candidate)
+                if backend is None:
+                    QMessageBox.information(
+                        self,
+                        "投影库管理",
+                        "未检测到本机投影管理仓库配置，将以模拟演示模式打开看板。\n"
+                        "提示：在管理仓库目录运行 `workspace far-browse`，或在项目选择器选中管理仓库目录即可接入真实仓库。",
+                    )
+                    demo = True
+            if backend is None:
+                backend = DemoProjectionAdapter()
+            cache_path = (self.preferences.parent / "projections-cache.json") if (self.preferences and not demo) else None
+            self.projections_window = ProjectionDashboardWindow(
+                backend,
+                cache_path=cache_path,
+                theme_mode=self.theme,
+                demo=demo,
+                parent=self,
+            )
+        self.projections_window.show()
+        self.projections_window.raise_()
+        self.projections_window.activateWindow()
+
     def closeEvent(self, event):
         if self.ci_window is not None:
             self.ci_window.close()
+        if self.projections_window is not None:
+            self.projections_window.close()
         super().closeEvent(event)
 
     def browse_project(self):
