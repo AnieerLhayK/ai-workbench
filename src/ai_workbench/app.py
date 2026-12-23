@@ -12,12 +12,25 @@ from .demo import DemoAdapter
 from .lifecycle import Controller, Phase, State
 from .storage import ProcessLock, atomic_json, load_config, read_json
 from .terminal import DemoTerminalAdapter, TerminalLauncher, WindowsTerminalAdapter, project_path, recent_projects, remember_project
+from .theme import DARK as THEME_DARK, FONT_FAMILIES, LIGHT as THEME_LIGHT
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 STATUS = {Phase.CHECKING: "正在检查…", Phase.UNKNOWN: "状态未确认", Phase.STOPPED: "已停止", Phase.STARTING: "启动中…", Phase.RUNNING: "运行中", Phase.STOPPING: "停止中…", Phase.FAILED: "操作失败"}
 PALETTES = {
-    "dark": dict(bg="#171c24", bar="#14181f", text="#e8edf5", muted="#98a4b5", line="#2b3442", off="#4b5668", accent="#6599dc", error="#f08b91", hover="#273243"),
-    "light": dict(bg="#ffffff", bar="#f8fafc", text="#202832", muted="#697586", line="#dde4ec", off="#bac2ce", accent="#518cd3", error="#b32734", hover="#e8eff8"),
+    "dark": dict(
+        bg=THEME_DARK["bg"], bar=THEME_DARK["rail"], surface=THEME_DARK["surface"],
+        text=THEME_DARK["text"], muted=THEME_DARK["muted"], line=THEME_DARK["border"],
+        input_border=THEME_DARK["input_border"], off=THEME_DARK["muted"],
+        accent=THEME_DARK["accent"], error=THEME_DARK["err"],
+        hover=THEME_DARK["hover"], press=THEME_DARK["press"], selected=THEME_DARK["selected"],
+    ),
+    "light": dict(
+        bg=THEME_LIGHT["bg"], bar=THEME_LIGHT["rail"], surface=THEME_LIGHT["surface"],
+        text=THEME_LIGHT["text"], muted=THEME_LIGHT["muted"], line=THEME_LIGHT["border"],
+        input_border=THEME_LIGHT["input_border"], off=THEME_LIGHT["input_border"],
+        accent=THEME_LIGHT["accent"], error=THEME_LIGHT["err"],
+        hover=THEME_LIGHT["hover"], press=THEME_LIGHT["press"], selected=THEME_LIGHT["selected"],
+    ),
 }
 
 def create_application():
@@ -45,7 +58,7 @@ class Switch(QAbstractButton):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(self.colors["accent"] if self.isChecked() else self.colors["off"]))
         p.drawRoundedRect(QRectF(1, 1, 54, 30), 15, 15)
-        p.setBrush(QColor("#f5f8fc"))
+        p.setBrush(QColor(self.colors.get("surface", "#faf7ef")))
         p.drawEllipse(QRectF(27 if self.isChecked() else 5, 5, 22, 22))
         if self.hasFocus():
             p.setPen(QPen(QColor(self.colors["accent"]), 1))
@@ -540,35 +553,42 @@ class Workbench(QMainWindow):
         for group in self.groups.values():
             group.colors = c
             if group.rows: group.render()
+        fonts = ", ".join(f"'{name}'" for name in FONT_FAMILIES)
         self.setStyleSheet(f"""
-            QWidget {{ color: {c['text']}; font-family: 'Segoe UI', 'Microsoft YaHei UI'; font-size: 13px; background: {c['bg']}; }}
+            QWidget {{ color: {c['text']}; font-family: {fonts}; font-size: 13px; background: {c['bg']}; }}
             QWidget#shell {{ border: 1px solid {c['line']}; }}
             QWidget#titlebar, QWidget#titlebar QLabel {{ background: {c['bar']}; }}
-            QLabel#brandName {{ font-size: 24px; font-weight: 600; }}
-            QLabel#toolHeading {{ font-size: 18px; font-weight: 600; }}
-            QLabel#status, QLabel#footer {{ color: {c['muted']}; }}
-            QLabel#error {{ color: {c['error']}; font-size: 12px; }}
-            QWidget#categoryGroup {{ border: 1px solid {c['line']}; border-radius: 6px; }}
-            QPushButton#categoryHeader {{ border: 1px solid transparent; text-align: left; }}
+            QLabel#brandName {{ font-size: 24px; font-weight: 700; }}
+            QLabel#toolHeading {{ font-size: 17px; font-weight: 600; background: transparent; }}
+            QLabel#status, QLabel#footer {{ color: {c['muted']}; background: transparent; }}
+            QLabel#error {{ color: {c['error']}; font-size: 12px; background: transparent; }}
+            QWidget#categoryGroup {{ background: {c['surface']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+            QPushButton#categoryHeader {{ background: transparent; border: 1px solid transparent; border-radius: 10px; text-align: left; }}
+            QPushButton#categoryHeader:hover {{ background: {c['hover']}; }}
+            QPushButton#categoryHeader:pressed {{ background: {c['press']}; }}
             QPushButton#categoryHeader:focus {{ border: 1px solid {c['accent']}; }}
             QPushButton#categoryHeader QLabel {{ background: transparent; }}
-            QLabel#categoryTitle {{ font-size: 15px; font-weight: 600; }}
+            QLabel#categoryTitle {{ font-size: 15px; font-weight: 700; }}
             QLabel#categorySummary, QLabel#emptyCategory {{ color: {c['muted']}; }}
             QScrollArea#categoriesScroll {{ border: none; }}
             QScrollBar:vertical {{ background: {c['bg']}; width: 8px; margin: 0; }}
             QScrollBar::handle:vertical {{ background: {c['off']}; min-height: 24px; border-radius: 4px; }}
             QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
             QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
-            QPushButton, QToolButton {{ border: none; background: transparent; border-radius: 4px; }}
+            QPushButton, QToolButton {{ border: none; background: transparent; border-radius: 8px; }}
             QPushButton:hover, QToolButton:hover {{ background: {c['hover']}; }}
-            QPushButton#launchButton {{ border: 1px solid {c['line']}; padding: 7px 12px; }}
+            QPushButton:pressed, QToolButton:pressed {{ background: {c['press']}; }}
+            QPushButton#launchButton {{ background: {c['bg']}; border: 1px solid {c['input_border']}; border-radius: 8px; padding: 7px 12px; font-weight: 600; }}
+            QPushButton#launchButton:hover {{ background: {c['hover']}; border-color: {c['text']}; }}
+            QPushButton#launchButton:pressed {{ background: {c['press']}; }}
             QPushButton#launchButton:focus, QComboBox:focus {{ border: 1px solid {c['accent']}; }}
-            QPushButton:disabled {{ color: {c['muted']}; }}
-            QComboBox {{ border: 1px solid {c['line']}; padding: 7px; }}
+            QPushButton:disabled {{ color: {c['muted']}; border-color: {c['line']}; }}
+            QComboBox {{ background: {c['surface']}; border: 1px solid {c['input_border']}; border-radius: 8px; padding: 7px 10px; }}
+            QComboBox:hover {{ border-color: {c['text']}; }}
             QToolButton::menu-indicator {{ image: none; }}
-            QMenu {{ padding: 8px; border: 1px solid {c['line']}; }}
-            QMenu::item {{ padding: 8px 16px; }}
-            QMenu::item:selected {{ background: {c['hover']}; }}
+            QMenu {{ background: {c['surface']}; padding: 6px; border: 1px solid {c['line']}; border-radius: 10px; }}
+            QMenu::item {{ padding: 8px 16px; border-radius: 6px; }}
+            QMenu::item:selected {{ background: {c['selected']}; }}
         """)
 
     def save_preferences(self, **changes):

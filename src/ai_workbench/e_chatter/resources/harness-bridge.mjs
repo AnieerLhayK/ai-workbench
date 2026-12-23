@@ -25,7 +25,8 @@ export function apply(ctx) {
     if (chunk?.type === 'text-delta') wire.notify('e-chatter/delta', {sessionId: String(agent.session.id), text: chunk.text ?? chunk.delta ?? ''});
   });
   const verify = () => {
-    if (ctx.tools.schemas().length !== 0) throw new Error('isolation');
+    const tools = process.env.E_CHATTER_NATIVE_REGISTRY === '1' ? ctx.tools.getAll() : ctx.tools.schemas();
+    if (!Array.isArray(tools) || tools.length !== 0) throw new Error('isolation');
     return {tools: [], guard: true, runtime: 'e-chatter-dsh-1'};
   };
   wire.onRequest(async (method, params = {}) => {

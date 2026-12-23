@@ -81,11 +81,11 @@ class Bridge(QObject):
         self.threads.append(thread)
         thread.start()
 
-    def _send(self, args):
+    def _send(self, args, *, agy_approved=False):
         with self.admission:
-            return self._admit(args)
+            return self._admit(args, agy_approved=agy_approved)
 
-    def _admit(self, args):
+    def _admit(self, args, *, agy_approved=False):
         session = self.service.store.get("sessions", args["session_id"])
         agent = self.service.store.setting("agent", "codex")
         if agent not in session.get("authorized_agents", ["codex"]):
@@ -93,6 +93,8 @@ class Bridge(QObject):
         pending = args.get("task_id") or next((t["id"] for t in reversed(self.service.store.rows("tasks")) if t["session_id"] == session["id"] and t["kind"] != "chat" and t["status"] == "needs_input"), None)
         override = self.service.store.get("tasks", pending).get("model_override") if pending else None
         execution = self.provider.bind(session["id"], pending, override)
+        if execution["agent"] != agent or (agent == "agy" and not agy_approved):
+            raise ChatterError("提供方已变更或本次未确认，请重新发送")
         request = self.service.prepare_request(args["session_id"], args["text"], args.get("task_id"), args.get("material_ids", []))
         if "confirmation_required" in request:
             return request
@@ -134,17 +136,19 @@ class Bridge(QObject):
             return QFileDialog.getOpenFileName(None, "选择迁移包", "", "ZIP (*.zip)")[0]
         if kind == "skill":
             return QFileDialog.getOpenFileName(None, "临时引用 Skill", "", "Skill (SKILL.md)")[0]
-        if kind in ("codex", "deepseek"):
+        if kind in ("codex", "deepseek", "agy"):
             return QFileDialog.getOpenFileName(None, "选择已有 Agent 入口", "", "Agent (*.exe *.cmd *.ps1)")[0]
         return QFileDialog.getOpenFileName(None, "选择写作材料", "", "材料 (*.txt *.md *.docx *.json *.yaml *.yml)")[0]
 
-    def execute(self, method, args):
+    def execute(self, method, args, *, agy_approved=False):
         s = self.service
-        if method in ("engineering.start", "doctor.start"):
+        if method in ("chat.send", "engineering.start", "doctor.start"):
             session = s.store.get("sessions", args["session_id"])
             agent = s.store.setting("agent", "codex")
             if agent not in session.get("authorized_agents", ["codex"]):
                 return {"provider_confirmation_required": True, "agent": agent}
+            if agent == "agy" and not agy_approved:
+                raise ChatterError("本次发送尚未确认，未向 Antigravity 提交资料")
         if method == "snapshot":
             return s.snapshot()
         if method == "folder.save":
@@ -167,11 +171,11 @@ class Bridge(QObject):
             return {"files": texts(s.character_files(args["character_id"], args.get("version")))}
         elif method == "settings.save":
             with self.admission:
-                if any(k in args for k in ("codex_cli", "deepseek_cli", "deepseek_auth")):
+                if any(k in args for k in ("codex_cli", "deepseek_cli", "deepseek_auth", "agy_cli")):
                     if self.jobs or any(t["kind"] != "chat" and t["status"] == "needs_input" for t in s.store.rows("tasks")):
                         raise ChatterError("请先完成或取消正在进行的任务，再更改连接")
                     result = s.settings(**args)
-                    for agent in ("codex", "deepseek"):
+                    for agent in ("codex", "deepseek", "agy"):
                         if agent + "_cli" in args or agent == "deepseek" and "deepseek_auth" in args:
                             self.provider.invalidate(agent)
                     return result
@@ -194,14 +198,14 @@ class Bridge(QObject):
             task = s.start_engineering(args["session_id"], args["role"], args["token"])
             if args.get("model_override"):
                 s.models(args["session_id"], s.store.setting("agent", "codex"), task_id=task["id"], **args["model_override"])
-            return self._send({"session_id": args["session_id"], "task_id": task["id"], "text": args.get("text") or ("请开始创建新角色，先询问所需信息。" if args["role"] == "generator" else "请检查当前角色与已有关联记录，确认本次维护范围。"), "material_ids": args.get("material_ids", [])})
+            return self._send({"session_id": args["session_id"], "task_id": task["id"], "text": args.get("text") or ("请开始创建新角色，先询问所需信息。" if args["role"] == "generator" else "请检查当前角色与已有关联记录，确认本次维护范围。"), "material_ids": args.get("material_ids", [])}, agy_approved=agy_approved)
         elif method == "doctor.start":
             task = s.doctor(args["session_id"], args.get("message_id"), args.get("feedback", ""))
             if args.get("model_override"):
                 s.models(args["session_id"], s.store.setting("agent", "codex"), task_id=task["id"], **args["model_override"])
-            return self._send({"session_id": args["session_id"], "task_id": task["id"], "text": "请诊断选定角色回复，保存诊断，并在需要维护时提供交接。"})
+            return self._send({"session_id": args["session_id"], "task_id": task["id"], "text": "请诊断选定角色回复，保存诊断，并在需要维护时提供交接。"}, agy_approved=agy_approved)
         elif method == "chat.send":
-            return self._send(args)
+            return self._send(args, agy_approved=agy_approved)
         elif method == "task.cancel":
             if args["task_id"] in self.jobs:
                 self.jobs[args["task_id"]].set()
@@ -245,6 +249,16 @@ class Bridge(QObject):
             request = json.loads(encoded)
             if set(request) != {"id", "method", "args"} or not isinstance(request["args"], dict):
                 raise ChatterError("无效的应用请求")
+            agy_approved = False
+            if (request["method"] in ("chat.send", "engineering.start", "doctor.start")
+                    and self.service.store.setting("agent", "codex") == "agy"):
+                session = self.service.store.get("sessions", request["args"]["session_id"])
+                if "agy" in session.get("authorized_agents", []):
+                    from .agy import confirm_submission
+                    agy_approved = confirm_submission("聊天内容、角色上下文及所选材料")
+                    if not agy_approved or self.closed:
+                        self.result.emit(json.dumps({"id": request["id"], "error": "已取消发送"}))
+                        return
             if request["method"] == "path.choose":
                 value = self.choose(request["args"]["kind"])
                 self.result.emit(json.dumps({"id": request["id"], "result": value}, ensure_ascii=False))
@@ -255,7 +269,7 @@ class Bridge(QObject):
 
         def work():
             try:
-                value = self.execute(request["method"], request["args"])
+                value = self.execute(request["method"], request["args"], agy_approved=agy_approved)
                 result = {"id": request["id"], "result": value}
             except Exception as error:
                 result = {"id": request["id"], "error": str(error) if isinstance(error, ChatterError) else "操作失败，已有资料未被覆盖"}

@@ -282,3 +282,118 @@ def test_021_profile_remains_qualified_without_native_executor(monkeypatch, tmp_
     rows = reviewed_rows()
     monkeypatch.setattr("ai_workbench.e_chatter.harness_archive.read_file", lambda *_: yaml.safe_dump([{"insert": rows}]))
     assert {row["id"] for row in deepseek.qualified_minimal_rows(tmp_path / "DeepSeek Harness.exe")} == deepseek.BASE_ROWS
+
+
+def test_agy_default_is_not_active_and_can_be_selected(tmp_path):
+    s = Service(tmp_path / "data")
+    try:
+        assert s.store.setting("agent") == "codex"
+        session = s.session()
+        s.models(session["id"], "agy", "a")
+        s.select_agent("agy")
+        hub = Providers(s, {"codex": Controlled, "deepseek": Controlled, "agy": Controlled})
+        assert hub.bind(session["id"]) == {"agent": "agy", "model": "a", "effort": None}
+    finally:
+        s.store.close()
+
+
+def test_agy_account_parses_status_and_models(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from ai_workbench.e_chatter.agy import Agy
+
+    fake_cli = tmp_path / "agy.exe"
+    fake_cli.write_text("stub", encoding="utf-8")
+
+    import subprocess
+    def fake_run(cmd, **kwargs):
+        if cmd[1:] == ["login", "--status"]:
+            return SimpleNamespace(returncode=0, stdout="Signed in", stderr="")
+        if cmd[1:] == ["models"]:
+            return SimpleNamespace(returncode=0, stdout="gemini-4-neon-medium\tGemini Neon (Medium)\ngemini-4-hydrogen-low\tGemini Hydrogen (Low)\n", stderr="")
+        raise AssertionError(cmd)
+
+    monkeypatch.setattr("ai_workbench.e_chatter.agy.subprocess.run", fake_run)
+    account = Agy(tmp_path, str(fake_cli)).account()
+    assert account["connected"] is True
+    assert [m["id"] for m in account["models"]] == ["gemini-4-neon-medium", "gemini-4-hydrogen-low"]
+    assert account["models"][0]["default"] is True
+
+    def unavailable(cmd, **kwargs):
+        if cmd[1:] == ["models"]:
+            raise subprocess.TimeoutExpired(cmd, 25)
+        return fake_run(cmd, **kwargs)
+
+    monkeypatch.setattr("ai_workbench.e_chatter.agy.subprocess.run", unavailable)
+    assert not Agy(tmp_path, str(fake_cli)).account()["connected"]
+
+
+def test_agy_generate_streams_cleans_conversation_and_rejects_tool_calls(monkeypatch, tmp_path):
+    import io
+    from ai_workbench.e_chatter.agy import Agy
+
+    fake_cli = tmp_path / "agy.exe"
+    fake_cli.write_text("stub", encoding="utf-8")
+    cleaned = []
+    monkeypatch.setattr("ai_workbench.e_chatter.agy._clean_conversation", lambda exe, cid: cleaned.append(cid))
+
+    def make_popen(lines):
+        class FakeProc:
+            def __init__(self, *args, **kwargs):
+                self.pid = 99999
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO("\n".join(json.dumps(item) for item in lines) + "\n")
+                self.stderr = io.StringIO("")
+                self._done = False
+
+            def poll(self):
+                return 0 if self._done else None
+
+            def wait(self, timeout=None):
+                self._done = True
+                return 0
+
+            def kill(self):
+                self._done = True
+        return FakeProc
+
+    success_events = [
+        {"event": "init", "conversation_id": "conv-ok", "init": {"model": "gemini-4-hydrogen-low"}},
+        {"event": "step_update", "step_update": {"conversation_id": "conv-ok", "step_type": "agent_response", "text_delta": '{"reply":"你好"}'}},
+        {"event": "result", "result": {"conversation_id": "conv-ok", "status": "SUCCESS", "structured_output": {"reply": "你好", "status": "completed", "files": [], "diagnosis": "", "handoff": "", "build_intake": ""}}},
+    ]
+    monkeypatch.setattr("ai_workbench.e_chatter.agy.subprocess.Popen", make_popen(success_events))
+    emitted = []
+    request = {"execution": {"model": "gemini-4-hydrogen-low"}, "payload": {"role": "chat", "text": "hi"}}
+    result = Agy(tmp_path, str(fake_cli)).generate(request, threading.Event(), emitted.append)
+    assert result["reply"] == "你好"
+    assert request["execution"]["actual_model"] == "gemini-4-hydrogen-low"
+    assert emitted[-1] == "你好"
+    assert cleaned == ["conv-ok"]
+
+    monkeypatch.setattr("ai_workbench.e_chatter.agy.subprocess.Popen", make_popen([]))
+    with pytest.raises(ChatterError, match="退出码 0"):
+        Agy(tmp_path, str(fake_cli)).generate(request, threading.Event(), emitted.append)
+
+    tool_events = [
+        {"event": "init", "conversation_id": "conv-tool", "init": {"model": "gemini-4-hydrogen-low"}},
+        {"event": "step_update", "step_update": {"conversation_id": "conv-tool", "step_type": "tool", "tool_name": "read_file"}},
+    ]
+    monkeypatch.setattr("ai_workbench.e_chatter.agy.subprocess.Popen", make_popen(tool_events))
+    with pytest.raises(ChatterError, match="工具"):
+        Agy(tmp_path, str(fake_cli)).generate(request, threading.Event(), lambda _: None)
+    assert cleaned == ["conv-ok", "conv-tool"]
+
+@pytest.mark.parametrize("method", ["chat.send", "doctor.start", "engineering.start"])
+def test_agy_saved_disclosure_and_client_flags_cannot_approve_send(method, tmp_path):
+    from ai_workbench.e_chatter.app import Bridge
+    service = Service(tmp_path / "data")
+    try:
+        sid = service.session()["id"]
+        service.select_agent("agy")
+        service.authorize_provider(sid, "agy")
+        bridge = Bridge(service)
+        with pytest.raises(ChatterError, match="尚未确认"):
+            bridge.execute(method, {"session_id": sid, "text": "private", "agy_approved": True})
+        assert not service.store.rows("tasks")
+    finally:
+        service.store.close()

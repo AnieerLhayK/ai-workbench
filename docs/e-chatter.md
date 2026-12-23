@@ -4,6 +4,13 @@ e-Chatter is a local Windows character chat, diagnosis and revision application.
 It ships no personal characters. Each person uses their own Codex or supported DeepSeek Harness installation,
 authentication and local library. There is no application account or cloud sync.
 
+Antigravity CLI is an optional provider with weaker isolation. Before each
+chat, diagnosis or engineering request, confirm the transfer in the desktop dialog.
+The CLI receives permission denials, but the application cannot verify effective
+tool access before sending. A tool event may arrive after execution and session
+cleanup may fail. A previous conversation disclosure does not approve later sends.
+Choose Codex or a qualified DeepSeek Harness when tool isolation is required.
+
 ## Run
 
 Extract the Windows x64 portable ZIP and open `e-Chatter.exe`. Python and Node
@@ -43,7 +50,9 @@ runtime by its reviewed minimal SDK roster contract; Harness `0.2.2-rc.1` has be
 verified against the full enabled package-name roster, and the `0.2.1-rc.2` roster
 id contract is retained from the prior qualified release. Account adapter discovery
 also recognizes the renamed official account package in `0.2.2-rc.5`; that runtime's
-preflight and account-login initiation have been checked. Choose
+preflight and account-login initiation have been checked. Harness `0.3.0-rc.4`
+uses a separate session-store roster and native tool registry with an explicit
+empty allow list. Its working-directory context stays disabled. Choose
 `DeepSeek Harness.exe` or its installed `resources/runtime/cli/bin/dsh.cmd`;
 retired pilot wrappers are rejected. A runtime whose roster or package names differ
 stops before material submission. Nothing installs or changes independent Harness
@@ -64,6 +73,14 @@ loopback for the official callback only; the control plane is private stdio.
 Every process uses a fresh profile with a roster-qualified template,
 no shell/file/MCP/host-skill/subagent tools, and a monotonic tool-execution denial.
 Preflight checks the effective empty tool roster before materials are admitted.
+
+After a Harness update, set `E_CHATTER_RUN_DSH=1` and run
+`python -B -m pytest -q -p no:cacheprovider tests/test_e_chatter_harness.py`
+from the package with an external pytest base directory. This uses the installed
+runtime with synthetic credentials and a loopback model. Check streaming,
+cancellation, tool rejection and transient sessions before deploying. Review
+changed package identities and effective tool APIs together. Keep each accepted
+roster separate and reject unreviewed combinations even on a familiar version.
 Each generation has a dedicated process so cancellation cannot interrupt another
 conversation. Original files remain under the existing read-only/staging contract.
 The first send to a new Agent provider for a conversation asks for confirmation

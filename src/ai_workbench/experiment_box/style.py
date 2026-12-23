@@ -13,15 +13,15 @@ def stylesheet(mode="system"):
     QLabel#heading {{ font-size:32px; font-weight:700; background:transparent; }}
     QLabel#sectionHeading {{ font-size:22px; font-weight:700; background:transparent; }}
     QLabel#muted, QLabel#hint {{ color:{t.muted}; background:transparent; }}
-    QLabel#error {{ color:{t.accent}; background:transparent; }}
+    QLabel#error {{ color:{t.err}; background:transparent; }}
     QLabel {{ background:transparent; }}
     QWidget#sidebar {{ background:{t.rail}; border-right:1px solid {t.border}; }}
     QWidget#assistantPanel {{ background:{t.rail}; border-left:1px solid {t.border}; }}
     QLabel#bubble {{ background:{t.selected}; border-radius:12px; padding:16px; }}
-    QFrame#panel {{ background:{t.rail}; border:1px solid {t.border}; border-radius:12px; }}
+    QFrame#panel {{ background:{t.surface}; border:1px solid {t.border}; border-radius:12px; }}
     QFrame#panel QLabel {{ background:transparent; }}
-    QPushButton {{ background:{t.rail}; border:1px solid {t.border}; border-radius:8px; padding:9px 16px; font-size:16px; }}
-    QPushButton:hover {{ background:{t.selected}; border-color:{t.muted}; }}
+    QPushButton {{ background:{t.surface}; border:1px solid {t.input_border}; border-radius:8px; padding:9px 16px; font-size:16px; }}
+    QPushButton:hover {{ background:{t.hover}; border-color:{t.text}; }}
     QPushButton:pressed {{ background:{t.press}; border-color:{t.muted}; }}
     QPushButton:focus {{ border:1px solid {t.accent}; }}
     QPushButton:checked {{ background:{t.selected}; color:{t.accent}; border:1px solid {t.accent}; font-weight:700; }}
@@ -29,11 +29,11 @@ def stylesheet(mode="system"):
     QPushButton#primary:hover {{ background:{t.accent_hover}; }}
     QPushButton#primary:pressed {{ background:{t.accent_press}; }}
     QPushButton:disabled, QPushButton#primary:disabled {{ background:{t.rail}; color:{t.muted}; border:1px solid {t.border}; }}
-    QLineEdit, QPlainTextEdit, QComboBox {{ background:{t.bg}; border:1px solid {t.border}; border-radius:8px; padding:10px 12px; selection-background-color:{t.accent}; selection-color:{t.on_accent}; }}
-    QLineEdit:hover, QPlainTextEdit:hover, QComboBox:hover {{ border-color:{t.muted}; }}
+    QLineEdit, QPlainTextEdit, QComboBox {{ background:{t.surface}; border:1px solid {t.input_border}; border-radius:8px; padding:10px 12px; selection-background-color:{t.accent}; selection-color:{t.on_accent}; }}
+    QLineEdit:hover, QPlainTextEdit:hover, QComboBox:hover {{ border-color:{t.text}; }}
     QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus {{ border:1px solid {t.accent}; }}
     QComboBox::drop-down {{ border:0; width:22px; }}
-    QComboBox QAbstractItemView {{ background:{t.bg}; border:1px solid {t.border}; selection-background-color:{t.selected}; selection-color:{t.text}; outline:0; }}
+    QComboBox QAbstractItemView {{ background:{t.surface}; border:1px solid {t.border}; selection-background-color:{t.selected}; selection-color:{t.text}; outline:0; }}
     QListWidget {{ background:{t.rail}; border:none; outline:none; }}
     QListWidget::item {{ border-bottom:1px solid {t.border}; padding:0; }}
     QListWidget::item:selected {{ background:{t.selected}; border:1px solid {t.accent}; border-radius:8px; }}

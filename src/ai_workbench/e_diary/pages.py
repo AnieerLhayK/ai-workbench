@@ -17,7 +17,9 @@ from PySide6.QtPdfWidgets import QPdfView
 from .library import DiaryError, KINDS
 from .reports import NOTICE
 from .settings import StyleResources
+from .style import theme as make_theme
 from ..app import Switch
+from ..ui_polish import PullDownDrawer
 
 
 def heading(text):
@@ -113,11 +115,12 @@ class Preferences(QWidget):
         self.provider = QComboBox()
         self.provider.addItem("Codex", "codex")
         self.provider.addItem("DeepSeek Harness", "deepseek")
+        self.provider.addItem("Antigravity CLI", "agy")
         self.provider.setCurrentIndex(max(0, self.provider.findData(config.get("provider", "codex"))))
         form.addRow("生成服务商", self.provider)
         self.agent_sections = {}
         agent_layout = self.categories.widget(0).layout()
-        for agent, title in (("deepseek", "DeepSeek Harness"), ("codex", "Codex")):
+        for agent, title in (("deepseek", "DeepSeek Harness"), ("codex", "Codex"), ("agy", "Antigravity CLI")):
             button = QPushButton("▾  " + title)
             button.setObjectName("settingsSection")
             button.setCheckable(True)
@@ -162,11 +165,14 @@ class Preferences(QWidget):
         self.model_choices, self.effort_choices, self.capabilities = {}, {}, {}
         self.loaded_agents = set()
         self.effort_initialized = set()
-        self.refresh_epoch = {"codex": 0, "deepseek": 0}
-        for agent in ("deepseek", "codex"):
+        self.refresh_epoch = {"codex": 0, "deepseek": 0, "agy": 0}
+        self.agy_status = QLabel("状态未知，请刷新状态")
+        self.agy_status.setWordWrap(True)
+        self.agent_sections["agy"].addRow("连接状态", self.agy_status)
+        for agent in ("deepseek", "codex", "agy"):
             target = self.agent_sections[agent]
             model, effort = QComboBox(), QComboBox()
-            existing = config.get("model" if agent == "codex" else "deepseek_model")
+            existing = config.get("model" if agent == "codex" else "deepseek_model" if agent == "deepseek" else "agy_model")
             model.addItem(f"尚未确认：{existing}" if existing else "尚未读取可用模型", existing or None)
             model.setEnabled(False)
             effort.addItem("服务默认", None)
@@ -185,15 +191,21 @@ class Preferences(QWidget):
         for key, label in (("codex_cli", "Codex CLI"), ("prose_path", "prose.md（留空使用内置规范）"), ("zf_root", "user-style 同步源目录"),
                            ("personal_archive_root", "个人档案目录（可选）"),
                            ("staging_root", "临时任务目录"), ("model", "Codex 模型（留空沿用默认）"),
-                           ("deepseek_cli", "Harness 路径"), ("deepseek_model", "DeepSeek 模型（留空使用默认）")):
+                           ("deepseek_cli", "Harness 路径"), ("deepseek_model", "DeepSeek 模型（留空使用默认）"),
+                           ("agy_cli", "Antigravity CLI 路径（可选）")):
             if key in ("model", "deepseek_model"):
                 continue
             field = QLineEdit(str(config.get(key, "")))
             if key == "prose_path":
                 field.setPlaceholderText("内置 prose.md；可填写自定义文件的绝对路径")
+            if key == "agy_cli":
+                field.setPlaceholderText("留空自动查找 PATH 中的 agy")
             self.fields[key] = field
-            target = self.agent_sections["codex"] if key == "codex_cli" else self.agent_sections["deepseek"] if key == "deepseek_cli" else forms["写作"] if key in ("prose_path", "zf_root") else forms["路径"]
+            target = self.agent_sections["codex"] if key == "codex_cli" else self.agent_sections["deepseek"] if key == "deepseek_cli" else self.agent_sections["agy"] if key == "agy_cli" else forms["写作"] if key in ("prose_path", "zf_root") else forms["路径"]
             target.addRow(label, field)
+        agy_note = QLabel("Antigravity CLI 无法预先核验工具隔离，会话可能留存。每次发送都需确认，周期任务需手动重试。")
+        agy_note.setWordWrap(True)
+        self.agent_sections["agy"].addRow(agy_note)
         self.read_sessions = QCheckBox("读取本机 Codex 历史（只读，不恢复原会话）")
         self.read_sessions.setChecked(config.get("read_codex", True))
         self.agent_sections["codex"].addRow(self.read_sessions)
@@ -233,6 +245,7 @@ class Preferences(QWidget):
             self._initial_refresh = True
             self.refresh_capabilities("deepseek")
             self.refresh_capabilities("codex")
+            self.refresh_capabilities("agy")
 
     def auth_mode_changed(self):
         if hasattr(self, "auth_status"):
@@ -287,13 +300,15 @@ class Preferences(QWidget):
         if value.get("error"):
             if agent == "deepseek":
                 self.auth_status.setText("状态未知：" + value["error"])
+            elif agent == "agy":
+                self.agy_status.setText("状态未知：" + value["error"])
             self.capabilities.pop(agent, None)
             self.model_choices[agent].setEnabled(False)
             self.effort_choices[agent].setEnabled(False)
             self.message.setText(value["error"])
             return
         model = self.model_choices[agent]
-        key = "model" if agent == "codex" else "deepseek_model"
+        key = "model" if agent == "codex" else "deepseek_model" if agent == "deepseek" else "agy_model"
         selected = model.currentData() if agent in self.loaded_agents else self.config.get(key) or None
         self.capabilities[agent] = value
         self.loaded_agents.add(agent)
@@ -318,6 +333,8 @@ class Preferences(QWidget):
             self.auth_status.setText("凭据已保存，尚未验证有效性" if connected else "未登录或未设置凭据")
             self.login_button.setText("退出登录" if connected and self.auth.currentData() == "account" else "登录 DeepSeek 账号")
             self.key_button.setText("清除 API Key" if connected and self.auth.currentData() == "api_key" else "设置 API Key")
+        elif agent == "agy":
+            self.agy_status.setText(value.get("label") or ("已连接" if value.get("connected") else "未连接"))
 
     def update_efforts(self, agent):
         model = self.model_choices[agent].currentData()
@@ -327,7 +344,8 @@ class Preferences(QWidget):
             chosen = next((item for item in items if item.get("default")), items[0] if items else None)
         choices = (chosen or {}).get("efforts", [])
         effort = self.effort_choices[agent]
-        old = effort.currentData() if agent in self.effort_initialized else self.config.get("codex_effort" if agent == "codex" else "deepseek_effort")
+        effort_key = "codex_effort" if agent == "codex" else "deepseek_effort" if agent == "deepseek" else "agy_effort"
+        old = effort.currentData() if agent in self.effort_initialized else self.config.get(effort_key)
         effort.blockSignals(True)
         effort.clear()
         effort.addItem("服务默认" if choices else "该模型不支持选择推理强度", None)
@@ -435,7 +453,7 @@ class Preferences(QWidget):
             self.message.setText("认证进行中，请等待完成或取消后再保存。")
             return
         runtime = {k: w.text().strip() for k, w in self.fields.items()}
-        for agent, model_key, effort_key in (("codex", "model", "codex_effort"), ("deepseek", "deepseek_model", "deepseek_effort")):
+        for agent, model_key, effort_key in (("codex", "model", "codex_effort"), ("deepseek", "deepseek_model", "deepseek_effort"), ("agy", "agy_model", "agy_effort")):
             if agent in self.capabilities:
                 value = self.model_choices[agent].currentData()
                 items = self.capabilities[agent].get("models", [])
@@ -472,6 +490,9 @@ class Preferences(QWidget):
         if runtime["deepseek_cli"] and not Path(runtime["deepseek_cli"]).is_absolute():
             self.message.setText("DeepSeek Harness 路径必须为绝对路径，或留空使用默认路径")
             return
+        if runtime["agy_cli"] and not Path(runtime["agy_cli"]).is_absolute():
+            self.message.setText("Antigravity CLI 路径必须为绝对路径，或留空使用默认路径")
+            return
         if runtime["personal_archive_root"] and not Path(runtime["personal_archive_root"]).is_absolute():
             self.message.setText("个人档案目录必须为绝对路径；留空停用")
             return
@@ -490,6 +511,7 @@ class Preferences(QWidget):
             self.message.setText("运行设置已保存，下次任务使用最新配置。")
             self.runtime_saved.emit()
             self.refresh_capabilities("deepseek")
+            self.refresh_capabilities("agy")
         except OSError as error:
             self.message.setText(str(error))
 
@@ -499,7 +521,7 @@ def cycle_range(request):
 
 
 class CycleStatus(QWidget):
-    """Session-only automatic outcomes; durable reports stay in DiaryLibrary."""
+    """Swiss x Apple status capsule + interruptible pull-down drawer for cycle & manual jobs."""
     open_requested = Signal(str)
     retry_requested = Signal(str)
 
@@ -507,13 +529,67 @@ class CycleStatus(QWidget):
         super().__init__()
         self.cycles, self.jobs = cycles, jobs
         self.results, self.rows = {}, {}
+        self.tokens = make_theme("light")
+        self._manual_state = None
         self.setObjectName("cycleStatus")
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 10, 20, 10)
-        layout.setSpacing(4)
+        layout.setContentsMargins(20, 8, 20, 8)
+        layout.setSpacing(6)
+
+        bar = QHBoxLayout()
+        bar.setContentsMargins(0, 0, 0, 0)
+        bar.setSpacing(10)
+
+        self.capsule = QPushButton()
+        self.capsule.setObjectName("statusCapsule")
+        self.capsule.setCheckable(True)
+        self.capsule.setAccessibleName("报告生成状态抽屉")
+        self.capsule.toggled.connect(self.set_expanded)
+        bar.addWidget(self.capsule, 0, Qt.AlignLeft)
+
+        self.summary_chips = QLabel()
+        self.summary_chips.setObjectName("muted")
+        self.summary_chips.setTextFormat(Qt.PlainText)
+        bar.addWidget(self.summary_chips, 1)
+
+        self.cancel_button = QPushButton("取消任务")
+        self.cancel_button.setObjectName("cycleQuickAction")
+        self.cancel_button.clicked.connect(jobs.cancel)
+        self.cancel_button.hide()
+        bar.addWidget(self.cancel_button)
+        layout.addLayout(bar)
+
+        self.drawer_card = QWidget()
+        self.drawer_card.setObjectName("cycleDrawerCard")
+        card_layout = QVBoxLayout(self.drawer_card)
+        card_layout.setContentsMargins(10, 8, 10, 8)
+        card_layout.setSpacing(4)
+
+        self.manual_row = QWidget()
+        self.manual_row.setObjectName("cycleRow")
+        manual_line = QHBoxLayout(self.manual_row)
+        manual_line.setContentsMargins(10, 6, 10, 6)
+        manual_line.setSpacing(10)
+        self.manual_badge = QLabel("手动")
+        self.manual_badge.setObjectName("cycleBadge")
+        self.manual_label = QLabel()
+        self.manual_label.setTextFormat(Qt.PlainText)
+        self.manual_label.setWordWrap(True)
+        manual_line.addWidget(self.manual_badge)
+        manual_line.addWidget(self.manual_label, 1)
+        self.manual_row.hide()
+        card_layout.addWidget(self.manual_row)
+
         for row in cycles.overview():
             kind = row["kind"]
-            line = QHBoxLayout()
+            row_widget = QWidget()
+            row_widget.setObjectName("cycleRow")
+            line = QHBoxLayout(row_widget)
+            line.setContentsMargins(10, 6, 10, 6)
+            line.setSpacing(10)
+            badge = QLabel()
+            badge.setObjectName("cycleBadge")
             label = QLabel()
             label.setTextFormat(Qt.PlainText)
             label.setWordWrap(True)
@@ -521,12 +597,48 @@ class CycleStatus(QWidget):
             open_button, retry = QPushButton("查看报告"), QPushButton("重试")
             open_button.clicked.connect(lambda checked=False, k=kind: self.open_requested.emit(self.results[k]["entry_id"]))
             retry.clicked.connect(lambda checked=False, k=kind: self.retry_requested.emit(k))
+            line.addWidget(badge)
             line.addWidget(label, 1)
             line.addWidget(open_button)
             line.addWidget(retry)
-            layout.addLayout(line)
-            self.rows[kind] = {"label": label, "open": open_button, "retry": retry}
+            card_layout.addWidget(row_widget)
+            self.rows[kind] = {"container": row_widget, "badge": badge, "label": label, "open": open_button, "retry": retry}
+
+        self.drawer = PullDownDrawer(self.drawer_card, self)
+        layout.addWidget(self.drawer)
         jobs.observe(self.update_task)
+
+    def apply_tokens(self, tokens):
+        self.tokens = tokens
+        self.refresh()
+
+    def set_expanded(self, expanded):
+        self.capsule.blockSignals(True)
+        self.capsule.setChecked(bool(expanded))
+        self.capsule.blockSignals(False)
+        self.drawer.set_open(bool(expanded))
+        self._update_capsule_text()
+
+    def toggle_drawer(self):
+        self.set_expanded(not self.drawer.is_open)
+
+    def _style_badge(self, badge, text, tone):
+        t = self.tokens
+        palette = {
+            "running": (t.on_accent, t.accent),
+            "error": (t.err, t.err_bg),
+            "warn": (t.warn, t.warn_bg),
+            "ok": (t.ok, t.ok_bg),
+            "muted": (t.muted, t.rail),
+        }
+        fg, bg = palette.get(tone, palette["muted"])
+        badge.setText(text)
+        badge.setStyleSheet(f"color:{fg}; background:{bg}; border-radius:5px; padding:2px 8px; font-size:12px; font-weight:700;")
+
+    def _update_capsule_text(self):
+        chevron = "▴" if self.drawer.is_open else "▾"
+        base = getattr(self, "_capsule_summary", "报告状态")
+        self.capsule.setText(f"{base}  {chevron}")
 
     def update_task(self, state):
         request = state.get("request", {})
@@ -535,29 +647,90 @@ class CycleStatus(QWidget):
             result["error"] = state.get("error")
             if state.get("entry_id"):
                 result.update(entry_id=state["entry_id"], request=deepcopy(request))
+        elif request and not request.get("automatic"):
+            self._manual_state = deepcopy(state)
         self.refresh()
 
     def refresh(self):
         state = self.jobs.state
         running = state.get("request", {}) if state["pending"] else {}
+        self.cancel_button.setVisible(bool(state["pending"]))
+        if running and not running.get("automatic"):
+            kind_name = KINDS.get(running.get("kind"), "主题汇报")
+            prefix = "重新生成" if running.get("entry_id") else "对比版" if running.get("comparison") else "手动生成"
+            self._style_badge(self.manual_badge, "生成中", "running")
+            self.manual_label.setText(f"{prefix} · {kind_name}：{state['stage']}")
+            self.manual_row.show()
+        elif self._manual_state and not self._manual_state.get("pending"):
+            req = self._manual_state.get("request", {})
+            kind_name = KINDS.get(req.get("kind"), "主题汇报")
+            prefix = "重新生成" if req.get("entry_id") else "对比版" if req.get("comparison") else "手动生成"
+            if self._manual_state.get("error"):
+                self._style_badge(self.manual_badge, "失败", "error")
+                self.manual_label.setText(f"{prefix} · {kind_name}：{self._manual_state['error']}")
+            else:
+                self._style_badge(self.manual_badge, "已完成", "ok")
+                self.manual_label.setText(f"{prefix} · {kind_name}：{self._manual_state.get('stage', '已完成')}")
+            self.manual_row.show()
+        else:
+            self.manual_row.hide()
+
+        blocked_count, done_count, due_count = 0, 0, 0
+        running_label = None
+        chip_parts = []
         for row in self.cycles.overview():
             kind = row["kind"]
             widgets, result = self.rows[kind], self.results.get(kind, {})
             request = row["request"]
             if running.get("automatic") and running["kind"] == kind:
                 text = cycle_range(running) + " · " + state["stage"]
+                self._style_badge(widgets["badge"], "生成中", "running")
+                running_label = f"正在生成 {KINDS[kind]}"
+                chip_parts.append(f"{KINDS[kind]}:生成中")
             elif row["blocked"] and request:
                 text = cycle_range(request) + " · " + (result.get("error") or "生成失败") + "，等待重试"
+                self._style_badge(widgets["badge"], "待重试", "error")
+                blocked_count += 1
+                chip_parts.append(f"{KINDS[kind]}:失败")
             elif request:
                 text = cycle_range(request) + " · 等待补做"
+                self._style_badge(widgets["badge"], "待补做", "warn")
+                due_count += 1
+                chip_parts.append(f"{KINDS[kind]}:待补做")
             elif result.get("entry_id"):
                 text = cycle_range(result["request"]) + " · 已完成"
+                self._style_badge(widgets["badge"], "已完成", "ok")
+                done_count += 1
+                chip_parts.append(f"{KINDS[kind]}:已完成")
+            elif row["enabled"]:
+                text = "下次 " + datetime.fromisoformat(row["next_due"]).strftime("%m-%d %H:%M")
+                self._style_badge(widgets["badge"], "正常", "muted")
+                chip_parts.append(f"{KINDS[kind]}:正常")
             else:
-                text = "下次 " + datetime.fromisoformat(row["next_due"]).strftime("%m-%d %H:%M") if row["enabled"] else "自动生成已关闭"
+                text = "自动生成已关闭"
+                self._style_badge(widgets["badge"], "已关闭", "muted")
+                chip_parts.append(f"{KINDS[kind]}:关闭")
             widgets["label"].setText(KINDS[kind] + "：" + text)
             widgets["open"].setVisible(bool(result.get("entry_id")))
             widgets["retry"].setVisible(bool(row["blocked"] and request))
             widgets["retry"].setEnabled(not state["pending"])
+
+        if running and not running.get("automatic"):
+            kind_name = KINDS.get(running.get("kind"), "汇报")
+            self._capsule_summary = f"● 正在{'重新生成' if running.get('entry_id') else '生成'} {kind_name}"
+        elif running_label:
+            self._capsule_summary = f"● {running_label}"
+        elif blocked_count:
+            self._capsule_summary = f"● 周期报告 · {blocked_count} 项待重试"
+        elif due_count:
+            self._capsule_summary = f"● 周期报告 · {due_count} 项待补做"
+        elif done_count:
+            self._capsule_summary = f"● 周期报告 · {done_count} 项已更新"
+        else:
+            self._capsule_summary = "○ 周期报告 · 全部正常"
+        self.summary_chips.setText("  ·  ".join(chip_parts))
+        self._update_capsule_text()
+        self.drawer.sync_height()
 
 
 class CyclePage(QWidget):
@@ -891,7 +1064,7 @@ class ReportPage(QWidget):
 
     def refresh_provider(self):
         config = self.jobs.config
-        name = "演示" if config.get("demo") else {"codex": "Codex", "deepseek": "DeepSeek Harness"}.get(config.get("provider", "codex"), "未知服务")
+        name = "演示" if config.get("demo") else {"codex": "Codex", "deepseek": "DeepSeek Harness", "agy": "Antigravity CLI"}.get(config.get("provider", "codex"), "未知服务")
         self.provider_label.setText("生成服务商：" + name)
 
     def refresh(self):

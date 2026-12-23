@@ -122,8 +122,15 @@ class GenerationJobs(QObject):
             request["expected_hash"] = current["hash"]
             request["expected_file"] = current["file"]
         adapter = self.adapter.snapshot() if hasattr(self.adapter, "snapshot") else self.adapter
+        if not self.config.get("demo") and self.config.get("provider") == "agy":
+            from ..e_chatter.agy import confirm_submission
+            if not confirm_submission("本次日记或报告的素材，可能包含个人档案摘录"):
+                self.cycles.completed(request, False)
+                raise DiaryError("已取消，未向 Antigravity 提交资料")
+            if self.state["pending"] or self.config.get("provider") != "agy":
+                raise DiaryError("生成状态已变更，请重新确认")
         self.cancelled = threading.Event()
-        provider = "演示" if self.config.get("demo") else {"codex": "Codex", "deepseek": "DeepSeek Harness"}.get(self.config.get("provider", "codex"), "未知服务")
+        provider = "演示" if self.config.get("demo") else {"codex": "Codex", "deepseek": "DeepSeek Harness", "agy": "Antigravity CLI"}.get(self.config.get("provider", "codex"), "未知服务")
         self.state = {"pending": True, "id": uuid4().hex, "stage": f"准备资料 · {provider}", "error": None, "request": request}
         job_id = self.state["id"]
         self._emit()

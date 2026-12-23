@@ -224,6 +224,7 @@
     "docs/e-chatter-acceptance.md",
     "frontend/e-chatter/src/Models.tsx",
     "src/ai_workbench/e_chatter/providers.py",
+    "src/ai_workbench/e_chatter/agy.py",
     "src/ai_workbench/e_chatter/deepseek.py",
     "src/ai_workbench/e_chatter/harness_archive.py",
     "src/ai_workbench/e_chatter/resources/harness-bridge.mjs",
@@ -245,6 +246,8 @@
     "distribution/e-chatter/release-verification.md",
     "src/ai_workbench/e_diary/prose.md",
     "src/ai_workbench/theme.py",
-    "tests/test_e_diary_theme.py"
+    "src/ai_workbench/ui_polish.py",
+    "tests/test_e_diary_theme.py",
+    "tests/test_ui_polish_and_regenerate.py"
   ]
 }

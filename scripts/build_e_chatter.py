@@ -55,7 +55,7 @@ def main():
         return (code.co_code, code.co_names, code.co_varnames,
                 tuple(code_shape(value) if isinstance(value, types.CodeType) else value for value in code.co_consts))
     modules = ["ai_workbench.codex_isolation", *(
-        "ai_workbench.e_chatter." + name for name in ("app", "builder", "codex", "providers", "deepseek", "harness_archive", "files", "migration", "service", "store"))]
+        "ai_workbench.e_chatter." + name for name in ("app", "builder", "codex", "providers", "agy", "deepseek", "harness_archive", "files", "migration", "service", "store"))]
     for module in modules:
         source = package / "src" / (module.replace(".", "/") + ".py")
         expected = compile(source.read_text(encoding="utf-8"), str(source), "exec")

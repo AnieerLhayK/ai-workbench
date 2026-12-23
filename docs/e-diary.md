@@ -2,7 +2,14 @@
 
 e-Diary is an independent native Qt application for text diaries, development and
 work summaries, personal reviews and topic-specific evidence packages. It calls
-the existing local Codex CLI or the supported official DeepSeek Harness.
+the local Codex CLI, a supported DeepSeek Harness or optional Antigravity CLI.
+
+Antigravity CLI is an optional provider with weaker isolation. Before each
+diary or report request, confirm the transfer in the desktop dialog.
+The CLI receives permission denials, but the application cannot verify effective
+tool access before sending. A tool event may arrive after execution and session
+cleanup may fail. Scheduled diary generation waits for a manual retry when this provider is selected.
+Choose Codex or a qualified DeepSeek Harness when tool isolation is required.
 
 Writing generation shares the package's tool-free Codex isolation policy with
 e-Chatter and the experiment assistant. It ignores user configuration and rules,

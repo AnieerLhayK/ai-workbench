@@ -148,7 +148,7 @@ class Service:
         self.store.update("sessions", session_id, authorized_agents=list(dict.fromkeys([*session.get("authorized_agents", ["codex"]), agent])))
 
     def settings(self, **values):
-        if set(values) - {"theme", "characters_root", "model", "codex_cli", "deepseek_cli", "deepseek_auth"}:
+        if set(values) - {"theme", "characters_root", "model", "codex_cli", "deepseek_cli", "deepseek_auth", "agy_cli"}:
             raise ChatterError("未知设置")
         if "deepseek_auth" in values and values["deepseek_auth"] not in ("account", "api_key"):
             raise ChatterError("未知认证方式")

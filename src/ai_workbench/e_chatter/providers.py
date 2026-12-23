@@ -7,7 +7,7 @@ from typing import Protocol
 from .files import ChatterError
 
 
-AGENTS = {"codex": "Codex", "deepseek": "DeepSeek Harness"}
+AGENTS = {"codex": "Codex", "deepseek": "DeepSeek Harness", "agy": "Antigravity CLI"}
 
 
 class Adapter(Protocol):
@@ -33,12 +33,14 @@ class Providers:
         self.service = service
         self.adapters = {}
         if factories is None:
+            from .agy import Agy
             from .codex import Codex, DemoCodex
             from .deepseek import DeepSeek
             if service.root:
                 factories = {
                     "codex": lambda: Codex(service.root / "staging/provider", service.store.setting("codex_cli")),
                     "deepseek": lambda: DeepSeek(service.root / "providers/deepseek", service.store.setting("deepseek_cli"), service.store.setting("deepseek_auth", "account")),
+                    "agy": lambda: Agy(service.root / "staging/provider", service.store.setting("agy_cli")),
                 }
             else:
                 factories = {key: lambda key=key: DemoCodex(key) for key in AGENTS}

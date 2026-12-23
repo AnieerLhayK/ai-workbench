@@ -66,7 +66,19 @@ NATIVE_ROSTER_NAMES = {
 ROSTER_NAMES = {**SAFE_ROW_NAMES, **MINIMAL_TOOL_NAMES, **NATIVE_ROSTER_NAMES}
 BASE_ROWS = (SAFE_ROWS - {"tool-executor-native"}) | MINIMAL_TOOL_ROWS
 NATIVE_ROWS = BASE_ROWS | set(NATIVE_ROSTER_NAMES)
-ROSTER_CONTRACTS = (frozenset(BASE_ROWS), frozenset(NATIVE_ROWS))
+STORE_ROWS = (NATIVE_ROWS - {"tool-executor-native", "tool-working-directory"}) | {
+    "deepseek-auth", "working-directory-context", "tool-registry-native", "session-data-persisted",
+}
+STORE_NAMES = {
+    **ROSTER_NAMES,
+    "session": "@deepseek-ai/dsh-session-store",
+    **{key: f"@deepseek-ai/dsh-{key}" for key in STORE_ROWS - NATIVE_ROWS},
+}
+ROSTER_CONTRACTS = {
+    frozenset(BASE_ROWS): ROSTER_NAMES,
+    frozenset(NATIVE_ROWS): ROSTER_NAMES,
+    frozenset(STORE_ROWS): STORE_NAMES,
+}
 
 
 def qualified_minimal_rows(executable):
@@ -81,11 +93,11 @@ def qualified_minimal_rows(executable):
     rows = yaml.load(read_file(archive, "dsh/node_modules/@deepseek-ai/dsh-sdk-minimal/cordis.patch.yml"), Loader=yaml.BaseLoader)[0]["insert"]
     identifiers = [row["id"] for row in rows]
     by_id = {row["id"]: row for row in rows}
-    if len(identifiers) != len(by_id) or frozenset(identifiers) not in ROSTER_CONTRACTS:
-        raise ChatterError("Harness 模板能力与已验收契约不一致，隔离检查未通过")
-    for row_id, expected in ROSTER_NAMES.items():
-        if row_id in by_id and by_id[row_id].get("name") != expected:
-            raise ChatterError("Harness 模板能力与已验收契约不一致，隔离检查未通过")
+    expected = ROSTER_CONTRACTS.get(frozenset(identifiers))
+    if len(identifiers) != len(by_id) or expected is None:
+        raise ChatterError("Harness 模板能力与已验收契约不一致，隔离检查未通过。请检查 e-Chatter 兼容更新")
+    if any(row.get("name") != expected[row["id"]] for row in rows):
+        raise ChatterError("Harness 组件名称与已验收契约不一致，隔离检查未通过。请检查 e-Chatter 兼容更新")
     return rows
 
 
@@ -153,8 +165,14 @@ class DeepSeek:
         policy += "\nReturn exactly one JSON object, no markdown fences, matching: " + json.dumps(self.output_schema)
         bridge = Path(__file__).with_name("resources") / "harness-bridge.mjs"
         rows = qualified_minimal_rows(exe)
-        safe_rows = SAFE_ROWS if self.persist_session else SAFE_ROWS - {"sessions"}
+        # Session data is required even without the optional JSONL writer.
+        safe_rows = SAFE_ROWS | {"tool-registry-native", "deepseek-auth", "session-data-persisted"}
+        if not self.persist_session:
+            safe_rows -= {"sessions"}
         patch = [{"id": r["id"], "disabled": r["id"] not in safe_rows} for r in rows]
+        native_registry = any(row["id"] == "tool-registry-native" for row in rows)
+        if native_registry:
+            patch.append({"id": "tool-registry-native", "config": {"allow": []}})
         patch += [{"id": "system-prompt", "config": {"includeHarnessIdentity": False, "includeRuntimeContext": False, "personaPrefix": policy}},
                   {"id": "llm-deepseek", "config": {"apiKeyEnv": "E_CHATTER_DEEPSEEK_KEY", "streamIdleTimeoutMs": 120000}},
                   {"id": "sandbox-policy", "config": {"mode": "read-only", "workspaceRoot": str(directory)}},
@@ -171,6 +189,8 @@ class DeepSeek:
         # Do not inherit user credentials, .env discovery roots or arbitrary Node injection.
         env = {k: v for k, v in os.environ.items() if not any(x in k.upper() for x in ("API_KEY", "TOKEN", "SECRET", "NODE_OPTIONS", "DSH_", "ELECTRON_", "E_CHATTER_"))}
         env.update(ELECTRON_RUN_AS_NODE="1", DSH_HOME=str(home), E_CHATTER_DSH_MODULES=str(modules), E_CHATTER_DSH_AUTH=self.auth, E_CHATTER_VERSION=VERSION)
+        if native_registry:
+            env["E_CHATTER_NATIVE_REGISTRY"] = "1"
         command = [str(exe), "--expose-internals", str(modules / "@deepseek-ai/dsh-desktop-host/lib/cli.js"), "--profile", "sdk-minimal", "--patch", str(overlay)]
         rpc = Rpc(command, directory, env=env, label="DeepSeek Harness", jsonrpc=True)
         try:

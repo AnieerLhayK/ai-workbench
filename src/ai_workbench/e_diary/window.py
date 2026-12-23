@@ -5,12 +5,13 @@ from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QRect
 from PySide6.QtWidgets import (QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QLabel,
     QPushButton, QLineEdit, QComboBox, QListWidget, QListWidgetItem, QStackedWidget,
     QSplitter, QMessageBox, QFrame, QStyledItemDelegate, QStyleOptionViewItem, QStyle)
-from PySide6.QtGui import QGuiApplication, QFont, QColor, QPainter
+from PySide6.QtGui import QGuiApplication, QFont, QColor, QKeySequence, QPainter, QShortcut
 
 from .editor import Editor
 from .library import DiaryError, KINDS, period_label
 from .pages import Preferences, CyclePage, CycleStatus, SourcePage, ReportPage, heading, period_request
 from .style import FONT_FAMILIES, stylesheet, icon, theme as make_theme
+from ..ui_polish import ToastOverlay
 
 
 class EntryDelegate(QStyledItemDelegate):
@@ -183,6 +184,11 @@ class DiaryWindow(QMainWindow):
         self.extra_pages = {"sources": self.source_page, "cycles": self.cycle_page,
                             "report": self.report_page, "settings": self.preferences}
         for page in self.extra_pages.values(): self.pages.addWidget(page)
+        self._notified_job_id = None
+        self.toast = ToastOverlay(self, tokens=make_theme(settings.data["theme"]))
+        self._esc_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        self._esc_shortcut.activated.connect(self._dismiss_overlay)
+        self.pages.installEventFilter(self)
         self.apply_theme(settings.data["theme"])
         QGuiApplication.styleHints().colorSchemeChanged.connect(lambda _: self.apply_theme(settings.data["theme"]))
         self.cycle_timer = QTimer(self)
@@ -208,10 +214,14 @@ class DiaryWindow(QMainWindow):
             for switch, _ in self.cycle_page.controls.values():
                 switch.colors = dict(off=tokens.muted, accent=tokens.accent)
                 switch.update()
+        if hasattr(self, "cycle_status"):
+            self.cycle_status.apply_tokens(tokens)
+        if hasattr(self, "toast"):
+            self.toast.apply_tokens(tokens)
         self.editor.update()
 
     def refresh_provider(self):
-        name = "演示" if self.config.get("demo") else {"codex": "Codex", "deepseek": "DeepSeek Harness"}.get(self.config.get("provider", "codex"), "未知服务")
+        name = "演示" if self.config.get("demo") else {"codex": "Codex", "deepseek": "DeepSeek Harness", "agy": "Antigravity CLI"}.get(self.config.get("provider", "codex"), "未知服务")
         self.provider_label.setText("生成服务商：" + name)
 
     def navigate(self, key):
@@ -285,25 +295,41 @@ class DiaryWindow(QMainWindow):
             self.submit(request)
 
     def regenerate(self, record):
-        if not record or not self.editor.save():
+        if not record:
             return
-        period = record.get("period")
+        if not self.editor.save():
+            self.toast.push("无法重新生成", "请先解决当前编辑的保存冲突或错误。", level="error")
+            return
+        current = self.editor.record or record
+        period = current.get("period")
         if not period:
             self.manual_generate()
             return
-        self.submit({"kind": record["kind"], **period, "entry_id": record["id"]})
+        request = {"kind": current["kind"], **period, "entry_id": current["id"]}
+        if self.submit(request):
+            self.toast.push("已开始重新生成", f"{KINDS.get(current['kind'], current['kind'])} · {period_label(period)}", level="info", auto_close_ms=2500)
 
     def compare(self, record):
-        if not record or not record.get("period") or not self.editor.save():
+        if not record:
             return
-        self.submit({"kind": record["kind"], **record["period"], "comparison": True,
-                     "comparison_of": record["id"]})
+        if not self.editor.save():
+            self.toast.push("无法生成对比版", "请先解决当前编辑的保存冲突或错误。", level="error")
+            return
+        current = self.editor.record or record
+        if not current.get("period"):
+            return
+        request = {"kind": current["kind"], **current["period"], "comparison": True,
+                   "comparison_of": current["id"]}
+        if self.submit(request):
+            self.toast.push("已开始生成对比版", f"{KINDS.get(current['kind'], current['kind'])} · {period_label(current['period'])}", level="info", auto_close_ms=2500)
 
     def submit(self, request):
         try:
-            self.jobs.submit(request)
+            return self.jobs.submit(request)
         except (DiaryError, OSError) as error:
             self.global_status.setText(str(error))
+            self.toast.push("生成任务未启动", str(error), level="error")
+            return None
 
     def check_cycles(self):
         self.cycle_status.refresh()
@@ -311,7 +337,12 @@ class DiaryWindow(QMainWindow):
         if self.jobs.state["pending"] or self.config.get("demo") or self.closing:
             return
         request = self.cycles.due()
-        if request:
+        if request and self.config.get("provider") == "agy":
+            self.cycles.completed(request, False)
+            self.global_status.setText("Antigravity 需要逐次确认，请在周期页手动重试")
+            self.cycle_status.refresh()
+            self.cycle_page.refresh()
+        elif request:
             self.submit(request)
 
     def retry_cycle(self, kind):
@@ -343,14 +374,66 @@ class DiaryWindow(QMainWindow):
                 self.select_entry(self.list.item(row))
                 break
 
+    def _dismiss_overlay(self):
+        if hasattr(self, "toast") and self.toast.dismiss_top():
+            return
+        if hasattr(self, "cycle_status") and self.cycle_status.drawer.is_open:
+            self.cycle_status.set_expanded(False)
+
+    def eventFilter(self, watched, event):
+        if (watched is self.pages and event.type() == QEvent.Type.MouseButtonPress
+                and hasattr(self, "cycle_status") and self.cycle_status.drawer.is_open):
+            self.cycle_status.set_expanded(False)
+        return super().eventFilter(watched, event)
+
     def job_changed(self, state):
         self.global_status.setText(state["stage"] + ("：" + state["error"] if state.get("error") else ""))
-        self.generate.setEnabled(not state["pending"])
-        if not state["pending"]:
+        busy = bool(state["pending"])
+        self.generate.setEnabled(not busy)
+        self.editor.regen.setEnabled(not busy)
+        self.editor.comparison.setEnabled(not busy)
+        if not busy:
             self.refresh_list()
+            request = state.get("request") or {}
+            job_id = state.get("id")
+            entry_id = state.get("entry_id")
+            if entry_id and not state.get("error"):
+                viewing_same = bool(self.editor.record and self.editor.record.get("id") == entry_id)
+                manual_same_kind = (not request.get("automatic") and self.kind == request.get("kind"))
+                if not self.editor.dirty and (viewing_same or manual_same_kind):
+                    try:
+                        refreshed = self.library.read(entry_id)
+                        self.editor.load(refreshed)
+                        self.list.blockSignals(True)
+                        for row in range(self.list.count()):
+                            if self.list.item(row).data(Qt.UserRole) == entry_id:
+                                self.list.setCurrentRow(row)
+                                break
+                        self.list.blockSignals(False)
+                    except (DiaryError, OSError) as error:
+                        self.global_status.setText(str(error))
+                elif viewing_same and self.editor.dirty:
+                    self.editor.check_external()
+            if job_id and job_id != self._notified_job_id and request:
+                self._notified_job_id = job_id
+                kind_name = KINDS.get(request.get("kind"), "主题汇报")
+                if state.get("error"):
+                    title = "重新生成失败" if request.get("entry_id") else f"{kind_name}生成失败"
+                    if request.get("automatic"):
+                        retry_cb = lambda k=request["kind"]: self.retry_cycle(k)
+                    else:
+                        retry_req = {k: v for k, v in request.items() if k not in ("expected_hash", "expected_file")}
+                        retry_cb = lambda r=retry_req: self.submit(r)
+                    self.toast.push(title, state["error"], level="error", action_text="重试", action_callback=retry_cb)
+                elif entry_id:
+                    title = "重新生成已完成" if request.get("entry_id") else f"{kind_name}已生成"
+                    self.toast.push(
+                        title, state.get("stage", "已完成并保存"), level="ok",
+                        action_text="查看报告", action_callback=lambda eid=entry_id: self.open_cycle_report(eid),
+                    )
             if self.closing:
                 QTimer.singleShot(0, self.close)
-            elif state.get("request"):
+            elif request:
                 QTimer.singleShot(0, self.check_cycles)
 
     def changeEvent(self, event):
@@ -362,6 +445,8 @@ class DiaryWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "rail"):
             self.rail.setFixedWidth(180 if self.width() < 1200 else 239)
+        if hasattr(self, "toast"):
+            self.toast.reposition()
 
     def closeEvent(self, event):
         if not self.editor.save():

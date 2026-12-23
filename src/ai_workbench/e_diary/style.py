@@ -36,8 +36,37 @@ def stylesheet(mode):
     return f"""
     QWidget {{ background:{t.bg}; color:{t.text}; font-family:{fonts}; font-size:16px; }}
     QMainWindow {{ background:{t.bg}; }}
-    #cycleStatus {{ border-bottom:1px solid {t.border}; }}
-    #cycleStatus QPushButton {{ padding:4px 10px; }}
+    #cycleStatus {{ background:{t.bg}; border-bottom:1px solid {t.border}; }}
+    QPushButton#statusCapsule {{
+        background:{t.surface}; color:{t.text}; border:1px solid {t.border};
+        border-radius:16px; padding:6px 14px; font-size:14px; font-weight:600; text-align:left;
+    }}
+    QPushButton#statusCapsule:hover {{ background:{t.hover}; border-color:{t.input_border}; }}
+    QPushButton#statusCapsule:pressed {{ background:{t.press}; }}
+    QPushButton#statusCapsule:checked {{ background:{t.selected}; border-color:{t.accent}; }}
+    QPushButton#statusCapsule:focus {{ border:1px solid {t.accent}; }}
+    #cycleDrawerCard {{
+        background:{t.surface}; border:1px solid {t.border}; border-radius:12px;
+    }}
+    #cycleRow {{
+        background:transparent; border-radius:8px;
+    }}
+    #cycleRow:hover {{ background:{t.hover}; }}
+    #cycleRow QLabel {{ background:transparent; font-size:14px; }}
+    #cycleRow QPushButton {{
+        background:{t.bg}; border:1px solid {t.input_border}; border-radius:6px;
+        padding:4px 12px; font-size:13px; font-weight:600;
+    }}
+    #cycleRow QPushButton:hover {{ background:{t.selected}; border-color:{t.accent}; }}
+    #cycleRow QPushButton:pressed {{ background:{t.press}; }}
+    #cycleBadge {{
+        border-radius:5px; padding:2px 8px; font-size:12px; font-weight:700;
+    }}
+    #cycleStatus QPushButton#cycleQuickAction {{
+        background:transparent; border:1px solid {t.border}; border-radius:6px;
+        padding:4px 10px; font-size:13px;
+    }}
+    #cycleStatus QPushButton#cycleQuickAction:hover {{ background:{t.hover}; border-color:{t.input_border}; }}
     #rail {{ background:{t.rail}; border-right:1px solid {t.border}; }}
     #brand {{ font-size:22px; font-weight:700; background:transparent; padding:14px 0 22px; }}
     #brandMark {{ background:{t.accent}; }}
@@ -46,23 +75,23 @@ def stylesheet(mode):
     #rail QPushButton:hover {{ background:{t.selected}; color:{t.text}; }}
     #rail QPushButton:pressed {{ background:{t.press}; color:{t.text}; }}
     #railLine {{ background:{t.border}; border:0; max-height:1px; }}
-    QPushButton {{ padding:8px 16px; border:1px solid {t.border}; border-radius:8px; background:{t.rail}; }}
-    QPushButton:hover {{ background:{t.selected}; border-color:{t.muted}; }}
+    QPushButton {{ padding:8px 16px; border:1px solid {t.input_border}; border-radius:8px; background:{t.surface}; }}
+    QPushButton:hover {{ background:{t.hover}; border-color:{t.muted}; }}
     QPushButton:pressed {{ background:{t.press}; border-color:{t.muted}; }}
     QPushButton:focus {{ border-color:{t.accent}; }}
     QPushButton#settingsSection {{ background:transparent; border:0; border-radius:8px; text-align:left; font-size:17px; font-weight:700; padding:10px 12px; }}
     QPushButton#settingsSection:hover {{ background:{t.selected}; }}
     QPushButton#settingsSection:pressed {{ background:{t.press}; }}
     QLabel#settingsHeading {{ font-size:24px; font-weight:700; padding:0 0 4px; }}
-    QPushButton:disabled {{ color:{t.muted}; border-color:{t.border}; }}
+    QPushButton:disabled {{ color:{t.muted}; border-color:{t.border}; background:{t.rail}; }}
     QPushButton::menu-indicator {{ image:none; width:0; }}
     QPushButton#primary, #rail QPushButton#primary {{ background:{t.accent}; color:{t.on_accent}; border:0; border-radius:8px; font-weight:700; text-align:center; }}
     QPushButton#primary:hover, #rail QPushButton#primary:hover {{ background:{t.accent_hover}; color:{t.on_accent}; }}
     QPushButton#primary:pressed, #rail QPushButton#primary:pressed {{ background:{t.accent_press}; color:{t.on_accent}; }}
     QPushButton#primary:disabled {{ background:{t.border}; color:{t.muted}; }}
-    QLineEdit, QDateEdit, QTimeEdit, QSpinBox, QComboBox {{ border:1px solid {t.border}; border-radius:8px; padding:8px 10px; selection-background-color:{t.accent}; selection-color:{t.on_accent}; }}
+    QLineEdit, QDateEdit, QTimeEdit, QSpinBox, QComboBox {{ background:{t.surface}; border:1px solid {t.input_border}; border-radius:8px; padding:8px 10px; selection-background-color:{t.accent}; selection-color:{t.on_accent}; }}
     QLineEdit:focus, QDateEdit:focus, QTimeEdit:focus, QSpinBox:focus, QComboBox:focus {{ border:1px solid {t.accent}; }}
-    QLineEdit:hover, QDateEdit:hover, QTimeEdit:hover, QSpinBox:hover, QComboBox:hover {{ border-color:{t.muted}; }}
+    QLineEdit:hover, QDateEdit:hover, QTimeEdit:hover, QSpinBox:hover, QComboBox:hover {{ border-color:{t.text}; }}
     QComboBox::drop-down, QDateEdit::drop-down {{ border:0; width:22px; }}
     QTextEdit, QTextBrowser {{ border:0; border-radius:0; padding:12px 4px; font-size:17px; selection-background-color:{t.accent}; selection-color:{t.on_accent}; }}
     QTextEdit#body {{ font-size:22px; }}

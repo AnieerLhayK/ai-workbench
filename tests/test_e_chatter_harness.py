@@ -11,6 +11,23 @@ from ai_workbench.e_chatter import deepseek
 from ai_workbench.e_chatter.files import ChatterError
 
 
+@pytest.mark.skipif(os.environ.get("E_CHATTER_RUN_DSH") != "1", reason="requires installed official Harness")
+def test_installed_harness_account_preflight_without_login(tmp_path):
+    """Exercise the real bridge without signing in or submitting a prompt."""
+    adapter = deepseek.DeepSeek(tmp_path, auth="account")
+    try:
+        assert not adapter.account()["connected"]
+        overlay, = (tmp_path / "runs").glob("*/isolation.yml")
+        patch = deepseek.yaml.safe_load(overlay.read_text(encoding="utf-8"))
+        disabled = {row["id"] for row in patch if row.get("disabled")}
+        assert {"tool-fs", "subprocess", "pty", "mcp-resources"} <= disabled
+        if any(row.get("id") == "tool-registry-native" for row in patch):
+            assert "working-directory-context" in disabled
+            assert {"id": "tool-registry-native", "config": {"allow": []}} in patch
+    finally:
+        adapter.close()
+
+
 @pytest.mark.skipif(os.environ.get("E_CHATTER_RUN_DSH") != "1", reason="requires separately qualified official Windows Harness runtime")
 @pytest.mark.parametrize("mode", ["success", "cancel", "tool", "diary"])
 def test_official_harness_tool_free_stream_against_local_synthetic_endpoint(tmp_path, monkeypatch, mode):
