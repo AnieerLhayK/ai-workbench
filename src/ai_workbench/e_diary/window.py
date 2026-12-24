@@ -227,6 +227,8 @@ class DiaryWindow(QMainWindow):
     def navigate(self, key):
         if not self.editor.save():
             return
+        if key != self.kind:
+            self.editor.chart_toggle.setChecked(False)
         for kind, button in self.navigation.items(): button.setChecked(kind == key)
         if key in self.extra_pages:
             self.pages.setCurrentWidget(self.extra_pages[key])

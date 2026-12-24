@@ -882,6 +882,43 @@ def test_dirty_diary_selection_survives_saved_signal_refresh(qt_app):
     window.close()
 
 
+@pytest.mark.parametrize("kind,theme", [("development", "light"), ("work", "dark")])
+def test_distribution_folds_on_page_exit(qt_app, kind, theme):
+    window = create_window(demo=True)
+    window.apply_theme(theme)
+    window.resize(window.minimumSize())
+    window.show()
+    try:
+        window.navigate(kind)
+        editor = window.editor
+        qt_app.processEvents()
+        toggle = editor.chart_toggle
+        assert toggle.isVisible() and not editor.chart.isVisible()
+        height = editor.preview.height()
+        QTest.mouseClick(toggle, Qt.LeftButton)
+        qt_app.processEvents()
+        assert editor.chart.isVisible() and editor.preview.height() < height
+        editor.update_preview()
+        editor.load(dict(editor.record, title="另一篇"))
+        assert editor.chart.isVisible()
+        QTest.keyClick(toggle, Qt.Key_Space)
+        qt_app.processEvents()
+        assert not editor.chart.isVisible() and editor.preview.height() == height
+        toggle.click()
+        editor.load(dict(editor.record, charts=[]))
+        assert toggle.isHidden() and editor.chart is None
+        window.navigate("cycles")
+        window.navigate(kind)
+        assert toggle.isVisible() and not editor.chart.isVisible()
+        toggle.click()
+        window.navigate("personal")
+        assert toggle.isHidden() and editor.chart.isVisible()
+        window.navigate(kind)
+        assert not editor.chart.isVisible()
+    finally:
+        window.close()
+
+
 def test_empty_section_clears_previous_body_and_record_actions(qt_app):
     window = create_window(demo=True)
     assert window.editor.body.toPlainText()

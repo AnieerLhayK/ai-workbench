@@ -3,11 +3,11 @@ from copy import deepcopy
 from datetime import date
 from uuid import uuid4
 
-from PySide6.QtCore import QDate, QTimer, Signal
+from PySide6.QtCore import QDate, QTimer, Qt, Signal
 from PySide6.QtGui import QTextBlockFormat, QTextCursor
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLineEdit, QDateEdit,
     QPushButton, QLabel, QTextEdit, QTextBrowser, QStackedWidget, QComboBox, QDialog,
-    QListWidget, QDialogButtonBox, QMessageBox, QScrollArea, QMenu)
+    QListWidget, QDialogButtonBox, QMessageBox, QScrollArea, QMenu, QToolButton, QSizePolicy)
 
 from .library import Conflict, DiaryError, digest, period_label
 from .reports import paint_chart
@@ -101,6 +101,15 @@ class Editor(QWidget):
         self.preview.setOpenLinks(False)
         self.read_layout.addWidget(self.preview, 1)
         self.chart = None
+        self.chart_toggle = QToolButton()
+        self.chart_toggle.setText("记录分布")
+        self.chart_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.chart_toggle.setArrowType(Qt.RightArrow)
+        self.chart_toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.chart_toggle.setCheckable(True)
+        self.chart_toggle.toggled.connect(self._toggle_chart)
+        self.chart_toggle.hide()
+        self.read_layout.addWidget(self.chart_toggle)
         self.stack.addWidget(self.body)
         self.stack.addWidget(self.reading)
         self.stack.setMaximumWidth(760)
@@ -302,6 +311,11 @@ class Editor(QWidget):
                     pass
             self.message.setText(str(error))
 
+    def _toggle_chart(self, expanded):
+        self.chart_toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        if self.chart:
+            self.chart.setVisible(expanded)
+
     def update_preview(self):
         text = self.body.toPlainText()
         self.preview.document().setDefaultStyleSheet("p { line-height:180%; margin-bottom:20px; }")
@@ -316,13 +330,17 @@ class Editor(QWidget):
         cursor.select(QTextCursor.Document)
         cursor.mergeBlockFormat(block)
         if self.chart:
+            self.chart.hide()
             self.read_layout.removeWidget(self.chart)
             self.chart.deleteLater()
             self.chart = None
         charts = self.record.get("charts", []) if self.record else []
+        collapsible = bool(charts) and self.record.get("kind") in ("development", "work") and not self.record.get("deleted")
+        self.chart_toggle.setVisible(collapsible)
         if charts:
             self.chart = Chart(charts[0], self.settings)
             self.read_layout.addWidget(self.chart)
+            self.chart.setVisible(not collapsible or self.chart_toggle.isChecked())
 
     def toggle_preview(self):
         if self.stack.currentIndex() == 0:
