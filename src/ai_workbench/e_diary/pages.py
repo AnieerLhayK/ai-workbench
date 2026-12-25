@@ -209,6 +209,18 @@ class Preferences(QWidget):
         self.read_sessions = QCheckBox("读取本机 Codex 历史（只读，不恢复原会话）")
         self.read_sessions.setChecked(config.get("read_codex", True))
         self.agent_sections["codex"].addRow(self.read_sessions)
+        self.read_agy = QCheckBox("读取本机 Antigravity 会话（只读 transcript.jsonl，不读取私有数据库）")
+        self.read_agy.setChecked(config.get("read_agy", False))
+        self.agent_sections["agy"].addRow(self.read_agy)
+        self.agy_data_roots = QTextEdit()
+        self.agy_data_roots.setObjectName("settingsInput")
+        self.agy_data_roots.setPlaceholderText("每行一个非链接绝对目录，例如 App 真实数据目录或 CLI 数据目录")
+        self.agy_data_roots.setFixedHeight(84)
+        raw_agy_roots = config.get("agy_data_roots") or []
+        if isinstance(raw_agy_roots, str):
+            raw_agy_roots = [raw_agy_roots]
+        self.agy_data_roots.setPlainText("\n".join(str(item) for item in raw_agy_roots if str(item).strip()))
+        self.agent_sections["agy"].addRow("AGY 数据目录（可选）", self.agy_data_roots)
         save = QPushButton("保存运行设置")
         self.save_button = save
         save.setObjectName("primary")
@@ -485,6 +497,12 @@ class Preferences(QWidget):
                 runtime[model_key] = (self.model_choices[agent].currentData() or "") if agent in self.loaded_agents else self.config.get(model_key, "")
                 runtime[effort_key] = (self.effort_choices[agent].currentData() or "") if agent in self.loaded_agents else self.config.get(effort_key, "")
         runtime["read_codex"] = self.read_sessions.isChecked()
+        runtime["read_agy"] = self.read_agy.isChecked()
+        agy_roots = [line.strip() for line in self.agy_data_roots.toPlainText().splitlines() if line.strip()]
+        if any(not Path(item).is_absolute() for item in agy_roots):
+            self.message.setText("Antigravity 数据目录必须为绝对路径（每行一个）")
+            return
+        runtime["agy_data_roots"] = agy_roots
         runtime["provider"] = self.provider.currentData()
         runtime["deepseek_auth"] = self.auth.currentData()
         if runtime["deepseek_cli"] and not Path(runtime["deepseek_cli"]).is_absolute():

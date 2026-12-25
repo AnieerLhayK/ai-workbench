@@ -41,6 +41,93 @@ def in_period(value, start, end):
         return False
 
 
+def _take_within_budget(docs, budget):
+    kept, used, truncated = [], 0, False
+    for doc in docs:
+        if used >= budget:
+            truncated = True
+            break
+        size = len(doc["body"])
+        remaining = budget - used
+        if size <= remaining:
+            kept.append(doc)
+            used += size
+        else:
+            clipped = dict(doc, body=doc["body"][:remaining], coverage_limit="正文因会话共享预算截短，不能推定未读部分")
+            kept.append(clipped)
+            used += remaining
+            truncated = True
+            break
+    return kept, used, truncated
+
+
+def _verify_opened_handle(stream, before, expected_resolved, brain_resolved):
+    """Confirm the opened file handle matches lstat and resolves inside brain_resolved."""
+    opened = os.fstat(stream.fileno())
+    if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+        return None
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        handle = msvcrt.get_osfhandle(stream.fileno())
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_final = kernel32.GetFinalPathNameByHandleW
+        get_final.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
+        get_final.restype = ctypes.c_uint32
+        needed = get_final(handle, None, 0, 0)
+        if not needed:
+            return None
+        buffer = ctypes.create_unicode_buffer(needed + 1)
+        length = get_final(handle, buffer, needed + 1, 0)
+        if not length or length > needed:
+            return None
+        raw_path = buffer.value
+        if raw_path.startswith("\\\\?\\UNC\\"):
+            raw_path = "\\\\" + raw_path[8:]
+        elif raw_path.startswith("\\\\?\\"):
+            raw_path = raw_path[4:]
+        final = Path(raw_path).resolve()
+        if not final.is_relative_to(brain_resolved) or final != expected_resolved:
+            return None
+    return opened
+
+
+def _balance_sessions(codex_docs, agy_docs, warnings, limit=140000):
+    if not codex_docs:
+        kept, _used, truncated = _take_within_budget(agy_docs, limit)
+        if truncated:
+            warnings.append("Antigravity 会话资料达到 14 万字符读取上限；部分内容已截短或省略")
+        return kept
+    if not agy_docs:
+        kept, _used, truncated = _take_within_budget(codex_docs, limit)
+        if truncated:
+            warnings.append("Codex 会话资料达到 14 万字符读取上限；部分内容已截短或省略")
+        return kept
+    codex_total = sum(len(doc["body"]) for doc in codex_docs)
+    agy_total = sum(len(doc["body"]) for doc in agy_docs)
+    if codex_total + agy_total <= limit:
+        return [*codex_docs, *agy_docs]
+    half = limit // 2
+    codex_cap = min(codex_total, half)
+    agy_cap = min(agy_total, half)
+    extra = limit - codex_cap - agy_cap
+    if codex_total > codex_cap:
+        codex_cap += min(extra, codex_total - codex_cap)
+    elif agy_total > agy_cap:
+        agy_cap += min(extra, agy_total - agy_cap)
+    codex_kept, codex_used, codex_trunc = _take_within_budget(codex_docs, codex_cap)
+    agy_kept, agy_used, agy_trunc = _take_within_budget(agy_docs, agy_cap)
+    # Redistribute any capacity left unused after selection (e.g., short tail) to the other source.
+    leftover = limit - codex_used - agy_used
+    if leftover > 0 and codex_trunc:
+        codex_kept, codex_used, codex_trunc = _take_within_budget(codex_docs, codex_used + leftover)
+    elif leftover > 0 and agy_trunc:
+        agy_kept, agy_used, agy_trunc = _take_within_budget(agy_docs, agy_used + leftover)
+    if codex_trunc or agy_trunc:
+        warnings.append("Codex 与 Antigravity 会话合计达到 14 万字符预算，已按可用份额保留并截短部分内容")
+    return [*codex_kept, *agy_kept]
+
+
 class Sources:
     def __init__(self, settings, library, config=None):
         self.settings, self.library = settings, library
@@ -265,6 +352,199 @@ class Sources:
             server.close()
         return result
 
+    def _agy_sessions(self, start, end, cancelled, *, max_chars=140000):
+        """Read Antigravity transcript.jsonl files strictly read-only; never open private DBs."""
+        self.agy_warnings = []
+        raw_roots = self.config.get("agy_data_roots") or []
+        if isinstance(raw_roots, str):
+            raw_roots = [line.strip() for line in raw_roots.splitlines() if line.strip()]
+        if not raw_roots:
+            self.agy_warnings.append("未配置 Antigravity 数据目录，未读取 AGY 会话")
+            return []
+        excluded = set(self.settings.data.get("own_agy_conversations", []))
+        candidates, seen_convs = [], set()
+        for entry in raw_roots:
+            if cancelled.is_set():
+                raise DiaryError("任务已取消")
+            if not isinstance(entry, str) or not entry.strip():
+                continue
+            root = Path(entry.strip())
+            if not root.is_absolute() or not root.is_dir() or any(is_link(p) for p in (root, *root.parents)):
+                self.agy_warnings.append(f"Antigravity 数据目录无效或是链接，未读取：{root}")
+                continue
+            brain = root / "brain"
+            if is_link(brain) or not brain.is_dir():
+                self.agy_warnings.append(f"Antigravity 数据目录缺少 brain 子目录或为链接：{root.name}")
+                continue
+            brain_resolved = brain.resolve()
+            listed = 0
+            try:
+                with os.scandir(brain) as iterator:
+                    for item in iterator:
+                        if cancelled.is_set():
+                            raise DiaryError("任务已取消")
+                        listed += 1
+                        if listed > 500:
+                            self.agy_warnings.append(f"Antigravity 会话目录达到 500 项扫描上限：{root.name}")
+                            break
+                        if item.name in excluded or item.name in (".", "..") or os.sep in item.name or "/" in item.name:
+                            continue
+                        conv_dir = Path(item.path)
+                        if is_link(conv_dir) or not item.is_dir(follow_symlinks=False):
+                            continue
+                        sys_dir = conv_dir / ".system_generated"
+                        log_dir = sys_dir / "logs"
+                        transcript = log_dir / "transcript.jsonl"
+                        if any(is_link(p) for p in (sys_dir, log_dir, transcript)):
+                            continue
+                        if not transcript.is_file():
+                            continue
+                        try:
+                            resolved = transcript.resolve()
+                            if not resolved.is_relative_to(brain_resolved):
+                                continue
+                            mtime = transcript.stat(follow_symlinks=False).st_mtime
+                        except OSError:
+                            continue
+                        # mtime only orders priority under budget; activity time comes strictly from created_at.
+                        # First configured root owns a conversation ID so steps are never mixed across roots.
+                        if item.name in seen_convs:
+                            continue
+                        seen_convs.add(item.name)
+                        candidates.append((mtime, item.name, root, brain_resolved, transcript))
+            except OSError:
+                self.agy_warnings.append(f"无法读取 Antigravity 会话目录：{root.name}")
+                continue
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        result, seen_ids, characters, consumed = [], set(), 0, 0
+        for _mtime, conv_id, root, brain_resolved, transcript in candidates:
+            if cancelled.is_set():
+                raise DiaryError("任务已取消")
+            if consumed >= 64_000_000:
+                self.agy_warnings.append("Antigravity 会话读取达到 64 MB 扫描上限，部分会话未读取")
+                break
+            file_bytes, bad_lines, truncated, oversized, missing_time, duplicate_steps = 0, 0, False, False, False, 0
+            conv_docs = []
+            brain = root / "brain"
+            conv_dir = brain / conv_id
+            sys_dir = conv_dir / ".system_generated"
+            log_dir = sys_dir / "logs"
+            # Re-validate every path component right before opening and confirm the open fd matches lstat.
+            try:
+                if any(is_link(p) for p in (root, *root.parents, brain, conv_dir, sys_dir, log_dir, transcript)):
+                    self.agy_warnings.append(f"Antigravity 会话路径变为链接，已跳过：{conv_id[:8]}")
+                    continue
+                expected_resolved = transcript.resolve()
+                if not expected_resolved.is_relative_to(brain_resolved):
+                    self.agy_warnings.append(f"Antigravity 会话路径超出目录边界，已跳过：{conv_id[:8]}")
+                    continue
+                before = transcript.stat(follow_symlinks=False)
+                with transcript.open("rb") as stream:
+                    opened = _verify_opened_handle(stream, before, expected_resolved, brain_resolved)
+                    if opened is None:
+                        self.agy_warnings.append(f"Antigravity 会话文件在打开期间发生变化，已跳过：{conv_id[:8]}")
+                        continue
+                    line_no = 0
+                    while True:
+                        if cancelled.is_set():
+                            raise DiaryError("任务已取消")
+                        remaining = min(8_000_000 - file_bytes, 64_000_000 - consumed)
+                        if remaining <= 0:
+                            if file_bytes < opened.st_size:
+                                oversized = True
+                            break
+                        read_cap = min(1_000_001, remaining)
+                        raw = stream.readline(read_cap)
+                        if not raw:
+                            break
+                        line_no += 1
+                        file_bytes += len(raw)
+                        consumed += len(raw)
+                        if not raw.endswith(b"\n") and len(raw) == read_cap:
+                            # Oversized line or stopped mid-record at the byte cap: discard remainder safely.
+                            oversized = True
+                            while raw and not raw.endswith(b"\n"):
+                                drain_cap = min(1_000_001, 8_000_000 - file_bytes, 64_000_000 - consumed)
+                                if drain_cap <= 0:
+                                    break
+                                raw = stream.readline(drain_cap)
+                                file_bytes += len(raw)
+                                consumed += len(raw)
+                            continue
+                        text = raw.decode("utf-8", errors="replace").strip()
+                        if not text:
+                            continue
+                        try:
+                            record = json.loads(text)
+                        except ValueError:
+                            bad_lines += 1
+                            continue
+                        if not isinstance(record, dict):
+                            bad_lines += 1
+                            continue
+                        src, kind = record.get("source"), record.get("type")
+                        is_user = src == "USER_EXPLICIT" and kind == "USER_INPUT"
+                        is_assistant = src == "MODEL" and kind == "PLANNER_RESPONSE"
+                        if not (is_user or is_assistant):
+                            continue
+                        content = record.get("content")
+                        if not isinstance(content, str) or not content.strip():
+                            continue
+                        at = record.get("created_at")
+                        if not isinstance(at, str) or not at.strip():
+                            missing_time = True
+                            continue
+                        if not in_period(at, start, end):
+                            continue
+                        step_index = record.get("step_index")
+                        if isinstance(step_index, int) and not isinstance(step_index, bool):
+                            doc_id = f"agy:{conv_id}:step:{step_index}"
+                        else:
+                            doc_id = f"agy:{conv_id}:line:{line_no}"
+                        if doc_id in seen_ids:
+                            duplicate_steps += 1
+                            continue
+                        seen_ids.add(doc_id)
+                        body = ("用户输入：" if is_user else "助手记录：") + content
+                        is_truncated = isinstance(record.get("truncated_fields"), list) and "content" in record["truncated_fields"]
+                        if is_truncated:
+                            truncated = True
+                        conv_docs.append({
+                            "id": doc_id,
+                            "title": f"Antigravity 会话 · {conv_id[:8]}",
+                            "body": body,
+                            "at": at,
+                            "timing": "逐条消息时间（来自本地 transcript.jsonl；已截短）" if is_truncated else "逐条消息时间（来自本地 transcript.jsonl）",
+                            "origin": "agy",
+                            "role": "user" if is_user else "assistant",
+                        })
+            except OSError:
+                self.agy_warnings.append(f"Antigravity 会话无法读取：{conv_id[:8]}")
+                continue
+            if bad_lines:
+                self.agy_warnings.append(f"Antigravity 会话存在损坏行，已跳过：{conv_id[:8]}（{bad_lines} 行）")
+            if duplicate_steps:
+                self.agy_warnings.append(f"Antigravity 会话存在重复索引消息，已跳过：{conv_id[:8]}（{duplicate_steps} 条）")
+            if truncated:
+                self.agy_warnings.append("Antigravity 会话部分消息内容已截短，当前文本覆盖不完整")
+            if oversized:
+                self.agy_warnings.append(f"Antigravity 会话达到单文件或总读取预算，部分内容未读取：{conv_id[:8]}")
+            if missing_time:
+                self.agy_warnings.append(f"Antigravity 会话部分消息缺少时间，已跳过：{conv_id[:8]}")
+            for doc in conv_docs:
+                size = len(doc["body"])
+                remaining = max_chars - characters
+                if remaining <= 0:
+                    self.agy_warnings.append("Antigravity 会话资料达到 14 万字符读取上限；请缩小时期以获得更完整覆盖")
+                    return result
+                if size > remaining:
+                    result.append(dict(doc, body=doc["body"][:remaining], coverage_limit="正文因 Antigravity 会话预算截短，不能推定未读部分"))
+                    self.agy_warnings.append("Antigravity 会话资料达到 14 万字符读取上限；请缩小时期以获得更完整覆盖")
+                    return result
+                characters += size
+                result.append(doc)
+        return result
+
     def _thread_pages(self, server, start):
         for archived in (False, True):
             cursor = None
@@ -351,13 +631,27 @@ class Sources:
                     if request["kind"] == "personal":
                         evidence["evidence_role"] = "self_report" if doc.get("role") == "user" and in_period(doc.get("at"), start, end) else "auxiliary_context"
                     documents.append(evidence)
-        if request["kind"] != "personal" and self.config.get("read_codex", True):
-            progress("读取 Codex 历史")
-            try:
-                documents += self._sessions(start, end, cancelled)
-                warnings += self.session_warnings
-            except (DiaryError, OSError) as error:
-                warnings.append(str(error))
+        if request["kind"] != "personal":
+            codex_docs, agy_docs = [], []
+            if self.config.get("read_codex", True):
+                progress("读取 Codex 历史")
+                try:
+                    codex_docs = self._sessions(start, end, cancelled)
+                    warnings += self.session_warnings
+                except (DiaryError, OSError) as error:
+                    warnings.append(str(error))
+            read_agy = self.config.get("read_agy", False)
+            if read_agy is True:
+                progress("读取 Antigravity 会话")
+                try:
+                    agy_docs = self._agy_sessions(start, end, cancelled)
+                    warnings += self.agy_warnings
+                except (DiaryError, OSError) as error:
+                    warnings.append(str(error))
+            elif read_agy not in (False, None):
+                warnings.append("read_agy 配置无效（须为布尔值），未读取 AGY 会话")
+            if codex_docs or agy_docs:
+                documents += _balance_sessions(codex_docs, agy_docs, warnings)
         if request["kind"] != "personal":
             for source in self.settings.data["sources"]:
                 if not source.get("enabled"):

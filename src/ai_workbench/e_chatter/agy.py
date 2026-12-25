@@ -100,19 +100,20 @@ def parse_models(output: str) -> list[dict]:
     return models
 
 
-def _clean_conversation(exe: str, conversation_id: str) -> None:
+def _clean_conversation(exe: str, conversation_id: str) -> bool:
     if not conversation_id:
-        return
+        return True
     try:
-        subprocess.run(
+        completed = subprocess.run(
             [exe, "conversations", "clean", "-y", conversation_id],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=_creationflags(),
             timeout=20,
         )
+        return completed.returncode == 0
     except Exception:
-        pass
+        return False
 
 
 class Agy:
@@ -327,6 +328,19 @@ class Agy:
 
             streamed = ""
             actual_model = model
+            seen_conversation_ids: list[str] = []
+
+            def record_conversation_id(value):
+                nonlocal conversation_id
+                if not value or not isinstance(value, str):
+                    return
+                conversation_id = value
+                if value not in seen_conversation_ids:
+                    seen_conversation_ids.append(value)
+                if request.get("execution") is not None:
+                    request["execution"]["conversation_id"] = conversation_id
+                    request["execution"]["conversation_ids"] = list(seen_conversation_ids)
+
             deadline = time.monotonic() + 900
             while time.monotonic() < deadline:
                 if cancelled.is_set():
@@ -345,13 +359,13 @@ class Agy:
                     raise ChatterError(f"Antigravity CLI 在返回结果前提前结束{detail}，请检查登录和网络")
                 kind = message.get("event")
                 if kind == "init":
-                    conversation_id = message.get("conversation_id") or conversation_id
+                    record_conversation_id(message.get("conversation_id"))
                     init_model = (message.get("init") or {}).get("model")
                     if init_model:
                         actual_model = init_model
                 elif kind == "step_update":
                     update = message.get("step_update") or {}
-                    conversation_id = update.get("conversation_id") or conversation_id
+                    record_conversation_id(update.get("conversation_id"))
                     if update.get("step_type") == "tool":
                         _terminate(process)
                         raise ChatterError("Antigravity 触发了应用范围之外的工具，结果未提交")
@@ -360,7 +374,7 @@ class Agy:
                         emit(reply_prefix(streamed))
                 elif kind == "result":
                     res = message.get("result") or {}
-                    conversation_id = res.get("conversation_id") or conversation_id
+                    record_conversation_id(res.get("conversation_id"))
                     if res.get("status") != "SUCCESS":
                         raise ChatterError("Antigravity 未完成请求，请检查登录、额度和模型配置")
                     if request.get("execution") is not None:
@@ -389,8 +403,13 @@ class Agy:
                             stream.close()
                     except OSError:
                         pass
-            if conversation_id and not self.persist_session:
-                _clean_conversation(exe, conversation_id)
+            if seen_conversation_ids and request.get("execution") is not None:
+                request["execution"]["conversation_id"] = conversation_id
+                request["execution"]["conversation_ids"] = list(seen_conversation_ids)
+            if seen_conversation_ids and not self.persist_session:
+                cleaned_all = all(bool(_clean_conversation(exe, cid)) for cid in seen_conversation_ids)
+                if request.get("execution") is not None:
+                    request["execution"]["conversation_cleaned"] = cleaned_all
             try:
                 temp.cleanup()
             except OSError:

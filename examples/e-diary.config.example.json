@@ -7,5 +7,7 @@
   "staging_root": "<absolute-approved-staging-directory>",
   "source_roots": ["<absolute-workspace-git-root>", "<absolute-project-collection-root>"],
   "read_codex": true,
+  "read_agy": false,
+  "agy_data_roots": [],
   "generation_timeout_seconds": 900
 }

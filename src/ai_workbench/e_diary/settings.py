@@ -27,7 +27,7 @@ class Settings:
             for kind, days in (("development", 7), ("work", 7), ("personal", 21))},
             "sources": [{"id": f"root-{i}", "path": value, "enabled": True, "type": "projects" if i else "git"}
                         for i, value in enumerate(self.config.get("source_roots", []))],
-            "topics": deepcopy(TOPICS), "imports": [], "reports": [], "own_threads": []}
+            "topics": deepcopy(TOPICS), "imports": [], "reports": [], "own_threads": [], "own_agy_conversations": []}
         self.data = load_json(self.path, defaults) if self.path else defaults
         if not isinstance(self.data, dict) or not isinstance(self.data.get("cycles"), dict):
             raise DiaryError("设置格式损坏；原文件已保留")

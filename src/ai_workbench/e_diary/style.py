@@ -94,6 +94,9 @@ def stylesheet(mode):
     QLineEdit:hover, QDateEdit:hover, QTimeEdit:hover, QSpinBox:hover, QComboBox:hover {{ border-color:{t.text}; }}
     QComboBox::drop-down, QDateEdit::drop-down {{ border:0; width:22px; }}
     QTextEdit, QTextBrowser {{ border:0; border-radius:0; padding:12px 4px; font-size:17px; selection-background-color:{t.accent}; selection-color:{t.on_accent}; }}
+    QTextEdit#settingsInput {{ background:{t.surface}; border:1px solid {t.input_border}; border-radius:8px; padding:6px 10px; font-size:15px; }}
+    QTextEdit#settingsInput:hover {{ border-color:{t.text}; }}
+    QTextEdit#settingsInput:focus {{ border:1px solid {t.accent}; }}
     QTextEdit#body {{ font-size:22px; }}
     QTextBrowser#reader {{ font-size:20px; padding:12px 4px; }}
     #title {{ font-size:36px; font-weight:700; border:0; border-bottom:1px solid {t.border}; border-radius:0; padding:12px 0; }}

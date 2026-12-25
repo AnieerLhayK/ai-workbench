@@ -145,3 +145,63 @@ def test_agy_diary_decline_prevents_collection_and_retry_requires_new_consent(qt
             jobs.submit({"kind": "work", "start": "2026-01-01", "end": "2026-01-02"})
         assert not jobs.state["pending"]
     assert len(attempts) == 2
+
+
+def test_agy_adapter_attaches_conversation_id_on_success_and_error(tmp_path):
+    from ai_workbench.e_chatter.files import ChatterError
+
+    class Harness:
+        def __init__(self, mode="ok"):
+            self.mode = mode
+
+        def account(self, cancelled=None):
+            return {"connected": True, "models": [{"id": "gemini-4-hydrogen-low", "efforts": []}]}
+
+        def generate(self, request, cancelled, emit):
+            if self.mode == "ok":
+                request["execution"]["conversation_id"] = "conv-ok"
+                request["execution"]["conversation_ids"] = ["conv-init", "conv-ok"]
+                return {"title": "ok", "body": "summary", "files": []}
+            if self.mode == "chatter":
+                request["execution"]["conversation_id"] = "conv-err"
+                raise ChatterError("tool blocked")
+            request["execution"]["conversation_id"] = "conv-unexpected"
+            raise RuntimeError("boom")
+
+        def close(self):
+            pass
+
+    adapter_ok = AgyAdapter({"data_root": str(tmp_path), "agy_model": "gemini-4-hydrogen-low"}, harness_factory=lambda **_: Harness("ok"))
+    assert adapter_ok.generate("evidence", tmp_path, threading.Event(), lambda _: None)["agy_conversation_ids"] == ["conv-init", "conv-ok"]
+
+    adapter_err = AgyAdapter({"data_root": str(tmp_path), "agy_model": "gemini-4-hydrogen-low"}, harness_factory=lambda **_: Harness("chatter"))
+    with pytest.raises(DiaryError, match="tool blocked") as caught:
+        adapter_err.generate("evidence", tmp_path, threading.Event(), lambda _: None)
+    assert caught.value.agy_conversation_ids == ["conv-err"]
+
+    adapter_boom = AgyAdapter({"data_root": str(tmp_path), "agy_model": "gemini-4-hydrogen-low"}, harness_factory=lambda **_: Harness("boom"))
+    with pytest.raises(RuntimeError, match="boom") as boom:
+        adapter_boom.generate("evidence", tmp_path, threading.Event(), lambda _: None)
+    assert boom.value.agy_conversation_ids == ["conv-unexpected"]
+
+
+def test_settings_persists_read_agy_and_roots_and_rejects_relative_root(qt_app, tmp_path):
+    from ai_workbench.e_diary.pages import Preferences
+    from ai_workbench.e_diary.settings import Settings
+    config = {"codex_cli": str(tmp_path / "codex.exe"), "staging_root": str(tmp_path)}
+    settings = Settings(tmp_path, config)
+    page = Preferences(settings, config, lambda _: None)
+    assert page.read_agy.isChecked() is False
+    page.read_agy.setChecked(True)
+    page.agy_data_roots.setPlainText("relative/path")
+    page.save()
+    assert "绝对路径" in page.message.text()
+    assert settings.data.get("runtime", {}).get("read_agy") is not True
+
+    valid_root = str(tmp_path / "agy-home")
+    page.agy_data_roots.setPlainText(f"\n{valid_root}\n")
+    page.save()
+    assert settings.data["runtime"]["read_agy"] is True
+    assert settings.data["runtime"]["agy_data_roots"] == [valid_root]
+    assert config["read_agy"] is True
+    assert config["agy_data_roots"] == [valid_root]

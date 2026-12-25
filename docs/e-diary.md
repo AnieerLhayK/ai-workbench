@@ -161,6 +161,24 @@ warnings; the application does not guess a private database format. Explicit
 source kinds include desktop app-server conversations. e-Diary generation is
 ephemeral, and returned task thread IDs are also excluded from future collection.
 
+Optional Antigravity history (`read_agy`, default off) reads only local
+`brain/<conversation-id>/.system_generated/logs/transcript.jsonl` files under
+explicitly configured non-link absolute directories (`agy_data_roots`, such as
+the real resolved App data directory and CLI data directory). It does not open
+private SQLite databases, follow links/junctions or invent timestamps when
+`created_at` is absent. Only `USER_EXPLICIT` `USER_INPUT` and `MODEL`
+`PLANNER_RESPONSE` records with text `content` are admitted; thinking traces,
+tool outputs and system messages are skipped. Conversation IDs observed during
+e-Diary's own Antigravity generation requests are recorded in
+`own_agy_conversations` and excluded from future collection, including when
+cleanup fails. Truncated messages, malformed lines, missing directories, link
+roots and budget caps leave coverage warnings. Titles, workspace URIs and
+subagent parent links are not present in `transcript.jsonl`. When both Codex
+and Antigravity sessions exceed the shared 140,000-character session slice, the
+budget is balanced across both sources with unused capacity spilling over.
+Personal reviews do not read Antigravity sessions, and demo mode forces
+`read_agy` off.
+
 Import a ChatGPT export ZIP containing `conversations.json`, a JSON export or a
 single Markdown/text conversation. Mapping-node parent/children links retain
 branch structure. Identical files are not reimported. JSON `messages` and `body`

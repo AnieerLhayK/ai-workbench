@@ -175,7 +175,30 @@ class AgyAdapter:
             if effort:
                 execution["effort"] = effort
             request = {"task_id": uuid4().hex, "execution": execution, "payload": {"role": "chat", "user": prompt}}
-            return harness.generate(request, cancelled, lambda _: None)
+            def observed_ids():
+                ids = list(execution.get("conversation_ids") or ())
+                if execution.get("conversation_id") and execution["conversation_id"] not in ids:
+                    ids.append(execution["conversation_id"])
+                return ids
+            try:
+                result = harness.generate(request, cancelled, lambda _: None)
+            except Exception as error:
+                ids = observed_ids()
+                if isinstance(error, ChatterError):
+                    diary_error = DiaryError(str(error))
+                    if ids:
+                        diary_error.agy_conversation_ids = ids
+                    raise diary_error from error
+                if ids:
+                    try:
+                        error.agy_conversation_ids = ids
+                    except Exception:
+                        pass
+                raise
+            ids = observed_ids()
+            if ids and isinstance(result, dict):
+                result = dict(result, agy_conversation_ids=ids)
+            return result
         except ChatterError as error:
             raise DiaryError(str(error)) from error
         finally:

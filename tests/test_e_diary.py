@@ -1351,6 +1351,200 @@ def test_codex_pagination_dates_and_self_exclusion(tmp_path, monkeypatch):
     assert not any(p.get("threadId") == "own" for m, p in calls)
 
 
+def _write_transcript(root, conv_id, records):
+    log_dir = root / "brain" / conv_id / ".system_generated" / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    path = log_dir / "transcript.jsonl"
+    lines = [item if isinstance(item, str) else json.dumps(item, ensure_ascii=False) for item in records]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_agy_sessions_reads_filtered_transcripts_and_excludes_own(tmp_path):
+    app_root = tmp_path / "agy-app"
+    cli_root = tmp_path / "agy-cli"
+    _write_transcript(app_root, "conv-user-1111", [
+        {"source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-10T01:00:00Z", "content": "无索引第一行"},
+        {"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-10T01:00:01Z", "content": "整理 e-Diary 接入方案"},
+        {"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-10T01:00:02Z", "content": "重复索引条目"},
+        {"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-10T01:00:05Z", "thinking": "private reasoning", "tool_calls": [{"name": "read_file"}]},
+        {"step_index": 3, "source": "MODEL", "type": "GENERIC", "created_at": "2026-10-10T01:00:06Z", "content": "raw tool output"},
+        {"step_index": 4, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "created_at": "2026-10-10T01:00:07Z", "content": "system notice"},
+        {"step_index": 5, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-10T01:00:10Z", "content": "建议只读 transcript.jsonl", "truncated_fields": ["content"]},
+        {"step_index": 6, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-09-01T00:00:00Z", "content": "过期消息"},
+        {"step_index": 7, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "缺少时间"},
+        "{not valid json",
+    ])
+    _write_transcript(app_root, "conv-own-2222", [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-10T02:00:00Z", "content": "e-Diary 自己的生成提示词"},
+    ])
+    _write_transcript(cli_root, "conv-user-1111", [
+        {"step_index": 1, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-10T01:00:01Z", "content": "跨根重复不应混入"},
+    ])
+    _write_transcript(cli_root, "conv-cli-3333", [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-12T03:00:00Z", "content": "CLI 会话记录"},
+    ])
+    library, settings = DiaryLibrary(tmp_path / "lib"), Settings(tmp_path / "lib")
+    settings.update(own_agy_conversations=["conv-own-2222"])
+    source = Sources(settings, library, {"read_agy": True, "agy_data_roots": [str(app_root), str(cli_root)]})
+    docs = source._agy_sessions("2026-10-01T00:00:00+00:00", "2026-10-15T00:00:00+00:00", threading.Event())
+    ids = {doc["id"] for doc in docs}
+    assert ids == {"agy:conv-user-1111:line:1", "agy:conv-user-1111:step:1", "agy:conv-user-1111:step:5", "agy:conv-cli-3333:step:0"}
+    assert all(doc["origin"] == "agy" for doc in docs)
+    bodies = "\n".join(doc["body"] for doc in docs)
+    assert "无索引第一行" in bodies and "整理 e-Diary 接入方案" in bodies and "建议只读 transcript.jsonl" in bodies and "CLI 会话记录" in bodies
+    assert "跨根重复不应混入" not in bodies and "重复索引条目" not in bodies
+    assert "raw tool output" not in bodies and "private reasoning" not in bodies and "system notice" not in bodies
+    assert "过期消息" not in bodies and "缺少时间" not in bodies and "自己的生成提示词" not in bodies
+    warning_text = "\n".join(source.agy_warnings)
+    assert "损坏行" in warning_text and "重复索引" in warning_text and "截短" in warning_text and "缺少时间" in warning_text
+
+
+def test_agy_sessions_rejects_links_and_missing_roots(tmp_path, monkeypatch):
+    library, settings = DiaryLibrary(tmp_path / "lib"), Settings(tmp_path / "lib")
+    empty_source = Sources(settings, library, {"read_agy": True, "agy_data_roots": []})
+    assert empty_source._agy_sessions("2026-10-01T00:00:00+00:00", "2026-10-15T00:00:00+00:00", threading.Event()) == []
+    assert any("未配置" in w for w in empty_source.agy_warnings)
+
+    linked = tmp_path / "linked-agy"
+    linked.mkdir()
+    missing = tmp_path / "missing-agy"
+    no_brain = tmp_path / "no-brain"
+    no_brain.mkdir()
+    monkeypatch.setattr("ai_workbench.e_diary.sources.is_link", lambda p: Path(p) == linked)
+    source = Sources(settings, library, {"read_agy": True, "agy_data_roots": [str(linked), str(missing), str(no_brain)]})
+    assert source._agy_sessions("2026-10-01T00:00:00+00:00", "2026-10-15T00:00:00+00:00", threading.Event()) == []
+    joined = "\n".join(source.agy_warnings)
+    assert "无效或是链接" in joined and "缺少 brain" in joined
+
+    # TOCTOU: transcript becomes a link between enumeration and open.
+    swapped_root = tmp_path / "swapped"
+    transcript = _write_transcript(swapped_root, "conv-swap", [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-10T01:00:00Z", "content": "should not read"},
+    ])
+    checks = {"count": 0}
+    def late_link(p):
+        if Path(p) == transcript:
+            checks["count"] += 1
+            return checks["count"] > 1
+        return False
+    monkeypatch.setattr("ai_workbench.e_diary.sources.is_link", late_link)
+    swapped_source = Sources(settings, library, {"read_agy": True, "agy_data_roots": [str(swapped_root)]})
+    assert swapped_source._agy_sessions("2026-10-01T00:00:00+00:00", "2026-10-15T00:00:00+00:00", threading.Event()) == []
+    assert any("变为链接" in w for w in swapped_source.agy_warnings)
+
+    # Handle verification mismatch (e.g., ancestor swapped between validation and open).
+    handle_root = tmp_path / "handle-check"
+    _write_transcript(handle_root, "conv-handle", [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-10T01:00:00Z", "content": "should not read"},
+    ])
+    monkeypatch.setattr("ai_workbench.e_diary.sources.is_link", lambda p: False)
+    monkeypatch.setattr("ai_workbench.e_diary.sources._verify_opened_handle", lambda *a, **kw: None)
+    handle_source = Sources(settings, library, {"read_agy": True, "agy_data_roots": [str(handle_root)]})
+    assert handle_source._agy_sessions("2026-10-01T00:00:00+00:00", "2026-10-15T00:00:00+00:00", threading.Event()) == []
+    assert any("打开期间发生变化" in w for w in handle_source.agy_warnings)
+
+
+def test_agy_sessions_skipped_for_personal_and_balanced_with_codex(tmp_path, monkeypatch):
+    from ai_workbench.e_diary.sources import _balance_sessions
+    warnings = []
+    codex_docs = [{"id": f"codex:c:{i}", "body": "c" * 30000} for i in range(4)]
+    agy_docs = [{"id": f"agy:a:{i}", "body": "a" * 30000} for i in range(4)]
+    balanced = _balance_sessions(codex_docs, agy_docs, warnings, limit=140000)
+    assert sum(len(d["body"]) for d in balanced if d["id"].startswith("codex:")) == 70000
+    assert sum(len(d["body"]) for d in balanced if d["id"].startswith("agy:")) == 70000
+    assert any("coverage_limit" in d for d in balanced)
+    assert any("14 万字符" in w for w in warnings)
+
+    # Oversized first document in both sources must still produce balanced slices instead of empty output.
+    big_warnings = []
+    big_balanced = _balance_sessions(
+        [{"id": "codex:big", "body": "c" * 80000}],
+        [{"id": "agy:big", "body": "a" * 80000}],
+        big_warnings, limit=140000)
+    assert [len(d["body"]) for d in big_balanced] == [70000, 70000]
+
+    small_warnings = []
+    small_codex = [{"id": "codex:c:0", "body": "c" * 10000}]
+    unbalanced = _balance_sessions(small_codex, agy_docs, small_warnings, limit=140000)
+    assert sum(len(d["body"]) for d in unbalanced if d["id"].startswith("codex:")) == 10000
+    assert sum(len(d["body"]) for d in unbalanced if d["id"].startswith("agy:")) == 120000
+
+    called = []
+    library, settings = DiaryLibrary(tmp_path / "lib"), Settings(tmp_path / "lib")
+    source = Sources(settings, library, {"read_codex": True, "read_agy": True, "agy_data_roots": [str(tmp_path)]})
+    monkeypatch.setattr(source, "_agy_sessions", lambda *a, **kw: called.append("agy") or [])
+    monkeypatch.setattr(source, "_sessions", lambda *a, **kw: called.append("codex") or [])
+    source.collect({"kind": "personal", "start": "2026-10-01T00:00:00+00:00", "end": "2026-10-15T00:00:00+00:00"}, threading.Event(), lambda _: None)
+    assert called == []
+
+    # Strict boolean check: string "false" must NOT enable AGY transcript reading.
+    bad_cfg_source = Sources(settings, library, {"read_codex": False, "read_agy": "false", "agy_data_roots": [str(tmp_path)]})
+    monkeypatch.setattr(bad_cfg_source, "_agy_sessions", lambda *a, **kw: called.append("agy-bad") or [])
+    bundle = bad_cfg_source.collect({"kind": "development", "start": "2026-10-01T00:00:00+00:00", "end": "2026-10-15T00:00:00+00:00"}, threading.Event(), lambda _: None)
+    assert called == []
+    assert any("read_agy 配置无效" in w for w in bundle["warnings"])
+
+
+def test_agy_own_conversations_recorded_on_success_and_failure(qt_app, tmp_path, monkeypatch):
+    from ai_workbench.e_diary.jobs import GenerationJobs
+    from ai_workbench.e_diary.cycles import Cycles
+    from ai_workbench.e_diary.reports import Reports
+
+    root = tmp_path / "app"
+    _write_transcript(root, "seed", [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-10T01:00:00Z", "content": "开发记录"},
+    ])
+    library, settings = DiaryLibrary(tmp_path / "lib"), Settings(tmp_path / "lib")
+    config = {"data_root": str(tmp_path / "lib"), "staging_root": str(tmp_path / "stage"),
+              "provider": "codex", "read_codex": False, "read_agy": True, "agy_data_roots": [str(root)]}
+    sources, cycles, reports = Sources(settings, library, config), Cycles(settings), Reports(settings)
+
+    class FailingAdapter:
+        def snapshot(self):
+            return self
+        def generate(self, prompt, directory, cancelled, progress):
+            error = DiaryError("simulated failure")
+            error.agy_conversation_ids = ["conv-failed-id"]
+            raise error
+
+    jobs = GenerationJobs(FailingAdapter(), sources, library, settings, reports, cycles, config)
+    jobs.submit({"kind": "development", "start": "2026-10-01T00:00:00+00:00", "end": "2026-10-15T00:00:00+00:00"})
+    wait_job(jobs)
+    assert "conv-failed-id" in settings.data["own_agy_conversations"]
+    assert jobs.state["error"] == "simulated failure"
+
+    # Settings persistence failure must keep the ID excluded in memory and surface the warning.
+    def boom(**_kwargs):
+        raise OSError("disk full")
+    monkeypatch.setattr(settings, "update", boom)
+    class FailingPersistAdapter:
+        def snapshot(self):
+            return self
+        def generate(self, prompt, directory, cancelled, progress):
+            error = DiaryError("generation failed")
+            error.agy_conversation_ids = ["conv-persist-fail"]
+            raise error
+    jobs_persist = GenerationJobs(FailingPersistAdapter(), sources, library, settings, reports, cycles, config)
+    jobs_persist.submit({"kind": "development", "start": "2026-10-01T00:00:00+00:00", "end": "2026-10-15T00:00:00+00:00"})
+    wait_job(jobs_persist)
+    assert "conv-persist-fail" in settings.data["own_agy_conversations"]
+    assert "未能持久化 Antigravity 会话排除记录" in jobs_persist.state["error"]
+    monkeypatch.undo()
+
+    class OkAdapter:
+        def snapshot(self):
+            return self
+        def generate(self, prompt, directory, cancelled, progress):
+            return {"title": "开发回顾", "body": "记录了一些开发进展。", "files": [], "agy_conversation_ids": ["conv-ok-id"]}
+
+    jobs_ok = GenerationJobs(OkAdapter(), sources, library, settings, reports, cycles, config)
+    jobs_ok.submit({"kind": "development", "start": "2026-10-01T00:00:00+00:00", "end": "2026-10-15T00:00:00+00:00"})
+    wait_job(jobs_ok)
+    assert jobs_ok.state["error"] is None
+    assert {"conv-failed-id", "conv-persist-fail", "conv-ok-id"} <= set(settings.data["own_agy_conversations"])
+
+
 def wait_job(jobs, timeout=10):
     from PySide6.QtCore import QEventLoop, QTimer
 

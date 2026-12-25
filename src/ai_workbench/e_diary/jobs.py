@@ -178,9 +178,11 @@ class GenerationJobs(QObject):
                     raise DiaryError(f"{provider} 返回的正文格式无效")
                 if request["kind"] in ("development", "work", "personal") and len(re.sub(r"\s", "", result["body"])) > 2000:
                     raise DiaryError("回顾正文超过 2000 字，未保存；请重试并要求精简主线")
-                outcome = {"result": result, "bundle": bundle, "fingerprints": fingerprints, "style_warnings": style_warnings, "directory": directory, "error": None}
+                outcome = {"result": result, "bundle": bundle, "fingerprints": fingerprints, "style_warnings": style_warnings, "directory": directory, "error": None,
+                           "agy_conversation_ids": list(result.get("agy_conversation_ids") or ())}
             except Exception as error:
-                outcome = {"error": str(error), "directory": directory}
+                outcome = {"error": str(error), "directory": directory,
+                           "agy_conversation_ids": list(getattr(error, "agy_conversation_ids", ()) or ())}
             outcome["job_id"] = job_id
             self._finished.emit(outcome)
         self.thread = threading.Thread(target=work, daemon=True)
@@ -212,7 +214,21 @@ class GenerationJobs(QObject):
             return
         request = self.state["request"]
         error = outcome["error"]
+        agy_ids = outcome.get("agy_conversation_ids") or []
         try:
+            if agy_ids:
+                merged = list(dict.fromkeys([*self.settings.data.get("own_agy_conversations", []), *agy_ids]))
+                try:
+                    self.settings.update(own_agy_conversations=merged)
+                except Exception as persist_error:
+                    # Keep the exclusion active in memory even if settings.json write failed,
+                    # and surface the persistence failure instead of swallowing it silently.
+                    self.settings.data["own_agy_conversations"] = merged
+                    notice = f"未能持久化 Antigravity 会话排除记录（{persist_error}），当前运行期已在内存中排除"
+                    if error:
+                        error = f"{error}；{notice}"
+                    else:
+                        self.state["coverage_warning"] = notice
             if error:
                 raise DiaryError(error)
             if self.cancelled.is_set():

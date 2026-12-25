@@ -367,6 +367,7 @@ def test_agy_generate_streams_cleans_conversation_and_rejects_tool_calls(monkeyp
     result = Agy(tmp_path, str(fake_cli)).generate(request, threading.Event(), emitted.append)
     assert result["reply"] == "你好"
     assert request["execution"]["actual_model"] == "gemini-4-hydrogen-low"
+    assert request["execution"]["conversation_id"] == "conv-ok"
     assert emitted[-1] == "你好"
     assert cleaned == ["conv-ok"]
 
@@ -379,8 +380,10 @@ def test_agy_generate_streams_cleans_conversation_and_rejects_tool_calls(monkeyp
         {"event": "step_update", "step_update": {"conversation_id": "conv-tool", "step_type": "tool", "tool_name": "read_file"}},
     ]
     monkeypatch.setattr("ai_workbench.e_chatter.agy.subprocess.Popen", make_popen(tool_events))
+    tool_request = {"execution": {"model": "gemini-4-hydrogen-low"}, "payload": {"role": "chat", "text": "hi"}}
     with pytest.raises(ChatterError, match="工具"):
-        Agy(tmp_path, str(fake_cli)).generate(request, threading.Event(), lambda _: None)
+        Agy(tmp_path, str(fake_cli)).generate(tool_request, threading.Event(), lambda _: None)
+    assert tool_request["execution"]["conversation_id"] == "conv-tool"
     assert cleaned == ["conv-ok", "conv-tool"]
 
 @pytest.mark.parametrize("method", ["chat.send", "doctor.start", "engineering.start"])

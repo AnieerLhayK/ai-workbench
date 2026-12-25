@@ -42,6 +42,8 @@ def create_window(config=None, *, demo=False):
     config["demo"] = demo
     if demo:
         config["read_codex"] = False
+        config["read_agy"] = False
+        config["agy_data_roots"] = []
         config["source_roots"] = []
         library = demo_library()
     else:
