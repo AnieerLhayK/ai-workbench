@@ -141,7 +141,7 @@ def test_categories_empty_multiple_expansion_and_keyboard_no_requests(qt_app):
     window.show()
     qt_app.processEvents()
     try:
-        assert [group.category.title for group in window.groups.values()] == ["ChatGPT", "Claude", "Codex", "Hermes"]
+        assert [group.category.title for group in window.groups.values()] == ["ChatGPT", "Claude", "Codex", "Hermes", "外部工具"]
         assert {key for key, group in window.groups.items() if group.header.isChecked()} == {"chatgpt", "hermes"}
         for key in ("claude", "codex"):
             group = window.groups[key]

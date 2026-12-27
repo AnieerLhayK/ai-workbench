@@ -7,8 +7,9 @@ from PySide6.QtCore import QLibraryInfo, QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QAbstractButton, QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget
-from .catalog import CATEGORIES, SERVICE_LAUNCHERS, TERMINAL_LAUNCHERS, expanded_categories
+from .catalog import CATEGORIES, EXTERNAL_TOOL_LAUNCHERS, EXTERNAL_TOOL_SPECS, SERVICE_LAUNCHERS, TERMINAL_LAUNCHERS, expanded_categories
 from .demo import DemoAdapter
+from .external_tools import DemoExternalToolAdapter, ExternalToolLauncher, WindowsExternalToolAdapter
 from .lifecycle import Controller, Phase, State
 from .storage import ProcessLock, atomic_json, load_config, read_json
 from .terminal import DemoTerminalAdapter, TerminalLauncher, WindowsTerminalAdapter, project_path, recent_projects, remember_project
@@ -209,6 +210,46 @@ class TerminalRow(QWidget):
         self.mark.set_indicator(state.pending, self.colors["accent"] if state.pending or state.dispatched else self.colors["muted"])
 
 
+class ExternalToolRow(QWidget):
+    def __init__(self, launcher, controller):
+        super().__init__()
+        self.launcher, self.controller = launcher, controller
+        self.colors = PALETTES["dark"]
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 14, 0, 14)
+        self.heading = QLabel(launcher.title + "（外部工具 · 非资产）")
+        self.heading.setObjectName("toolHeading")
+        layout.addWidget(self.heading)
+        line = QHBoxLayout()
+        self.mark, self.status = StatusMark(), QLabel()
+        self.status.setObjectName("status")
+        self.status.setWordWrap(True)
+        line.addWidget(self.mark)
+        line.addWidget(self.status, 1)
+        layout.addLayout(line)
+        self.error = QLabel()
+        self.error.setObjectName("error")
+        self.error.setWordWrap(True)
+        layout.addWidget(self.error)
+        buttons = QHBoxLayout()
+        self.open_button = QPushButton("打开应用")
+        self.open_button.setObjectName("launchButton")
+        self.open_button.setAccessibleName(launcher.title + " 打开应用")
+        self.open_button.clicked.connect(lambda checked=False: controller.launch())
+        buttons.addWidget(self.open_button)
+        buttons.addStretch()
+        layout.addLayout(buttons)
+        self.unsubscribe = controller.observe(self.render)
+
+    def render(self, state):
+        self.open_button.setEnabled(state.configured and not state.pending)
+        self.status.setText(state.detail)
+        self.error.setText(state.error or "")
+        self.error.setVisible(bool(state.error))
+        color = self.colors["error"] if state.error else self.colors["accent"] if state.pending else self.colors["muted"]
+        self.mark.set_indicator(state.pending, color)
+
+
 class CategoryGroup(QWidget):
     """Collapse presentation only; state observation remains active when hidden."""
     def __init__(self, category, rows, expanded):
@@ -277,6 +318,9 @@ class CategoryGroup(QWidget):
         running = any(isinstance(state, State) and state.running for state in states)
         if len(states) == 1 and isinstance(states[0], State):
             detail = states[0].detail or STATUS[states[0].phase]
+        elif all(isinstance(row, ExternalToolRow) for row in self.rows):
+            configured_count = sum(1 for state in states if state.configured)
+            detail = "正在打开外部工具…" if pending else f"{configured_count}/{len(self.rows)} 个已配置"
         else:
             detail = "正在打开终端…" if pending else f"{sum(len(row.buttons) if isinstance(row, TerminalRow) else 1 for row in self.rows)} 个启动操作"
         self.summary.setText(detail + (" · 有错误" if errors else ""))
@@ -313,7 +357,7 @@ class TitleBar(QWidget):
         w.showNormal() if w.isMaximized() else w.showMaximized()
 
 class Workbench(QMainWindow):
-    def __init__(self, controllers=None, preferences=None, demo=False, terminal_launchers=None):
+    def __init__(self, controllers=None, preferences=None, demo=False, terminal_launchers=None, external_tool_launchers=None):
         super().__init__()
         self.setWindowTitle("muti-ai")
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
@@ -408,6 +452,17 @@ class Workbench(QMainWindow):
         if terminal_launchers is None:
             terminal_launchers = {launcher.id: TerminalLauncher(DemoTerminalAdapter(self) if demo else WindowsTerminalAdapter({}, self)) for launcher in TERMINAL_LAUNCHERS}
         self.terminal_rows = {launcher.id: TerminalRow(launcher, terminal_launchers[launcher.id]) for launcher in TERMINAL_LAUNCHERS}
+        if external_tool_launchers is None:
+            ext_adapter = DemoExternalToolAdapter(self) if demo else WindowsExternalToolAdapter({})
+            external_tool_launchers = {
+                launcher.id: ExternalToolLauncher(
+                    EXTERNAL_TOOL_SPECS[launcher.id],
+                    ext_adapter,
+                    configured=demo or ext_adapter.is_configured(EXTERNAL_TOOL_SPECS[launcher.id]),
+                )
+                for launcher in EXTERNAL_TOOL_LAUNCHERS
+            }
+        self.external_tool_rows = {launcher.id: ExternalToolRow(launcher, external_tool_launchers[launcher.id]) for launcher in EXTERNAL_TOOL_LAUNCHERS}
         self.refresh_projects()
         self.project_selector.activated.connect(self.activate_project)
         self.update_project_rows()
@@ -420,8 +475,9 @@ class Workbench(QMainWindow):
         groups_layout.setContentsMargins(0, 0, 8, 0)
         groups_layout.setSpacing(8)
         self.groups = {}
+        row_maps = {"service": self.rows, "terminal": self.terminal_rows, "external_tool": self.external_tool_rows}
         for category in CATEGORIES:
-            rows = tuple((self.rows if launcher.kind == "service" else self.terminal_rows)[launcher.id] for launcher in category.launchers)
+            rows = tuple(row_maps[launcher.kind][launcher.id] for launcher in category.launchers)
             group = CategoryGroup(category, rows, category.id in expanded)
             group.header.toggled.connect(self.save_expansion)
             self.groups[category.id] = group
@@ -550,6 +606,9 @@ class Workbench(QMainWindow):
         for row in self.terminal_rows.values():
             row.colors = c
             row.render(row.controller.state)
+        for row in self.external_tool_rows.values():
+            row.colors = c
+            row.render(row.controller.state)
         for group in self.groups.values():
             group.colors = c
             if group.rows: group.render()
@@ -655,7 +714,21 @@ def main(argv=None):
             adapters = {launcher.id: LocalAdapter(launcher.id, config, args.config) for launcher in SERVICE_LAUNCHERS}
             controllers = {key: Controller(adapter) for key, adapter in adapters.items()}
             terminals = {launcher.id: TerminalLauncher(WindowsTerminalAdapter(config, app)) for launcher in TERMINAL_LAUNCHERS}
-            window = Workbench(controllers, Path(config["data_root"]) / "preferences.json", terminal_launchers=terminals)
+            ext_adapter = WindowsExternalToolAdapter(config)
+            external_tools = {
+                launcher.id: ExternalToolLauncher(
+                    EXTERNAL_TOOL_SPECS[launcher.id],
+                    ext_adapter,
+                    configured=ext_adapter.is_configured(EXTERNAL_TOOL_SPECS[launcher.id]),
+                )
+                for launcher in EXTERNAL_TOOL_LAUNCHERS
+            }
+            window = Workbench(
+                controllers,
+                Path(config["data_root"]) / "preferences.json",
+                terminal_launchers=terminals,
+                external_tool_launchers=external_tools,
+            )
             window.adapters = adapters
         instance.attach(window)
         window.show()

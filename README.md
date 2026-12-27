@@ -199,3 +199,9 @@ explain the use and identify dependency licenses. No Pi application is included 
 ## e-Chatter
 
 The independent Windows character chat application uses your own Codex login and local characters. See [e-Chatter](docs/e-chatter.md) for portable startup, source build and read-only revision boundaries.
+
+## External tools (catalogued, non-asset)
+
+In addition to workbench-owned applications, `ai-workbench` maintains a portable registry ([src/ai_workbench/external_tools.json](src/ai_workbench/external_tools.json)) of independent external tools that are catalogued for discovery and optional local launch without becoming workbench-owned source assets. See [external tools](docs/external-tools.md) for the non-asset boundary and optional host configuration.
+
+- [PaperDesk](https://github.com/AnieerLhayK/PaperDesk): Windows desktop PDF paper reading workbench with Zotero read-only import, bilingual reading, highlights and Markdown notes. Independent personal fork of [egg-pikaq/PaperDesk](https://github.com/egg-pikaq/PaperDesk); source, attribution and dependency licenses stay in that repository.

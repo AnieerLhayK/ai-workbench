@@ -161,3 +161,9 @@ Windows CI 使用 Python 3.13、PySide6 6.9.2 和 Qt offscreen 执行边界检�
 ## e-Chatter
 
 独立 Windows 角色聊天平台，使用自己的 Codex 登录与本机角色。便携启动、源码构建、诊断与原件只读的修改流程见 [e-Chatter](docs/e-chatter.md)。
+
+## 外部工具（已收录 · 非自有资产）
+
+除工作台自有应用外，`ai-workbench` 通过可移植注册表（[src/ai_workbench/external_tools.json](src/ai_workbench/external_tools.json)）收录独立的外部工具，用于统一发现与可选本机启动，不将其源码纳入工作台自有资产或公开投影。边界与可选宿主配置见 [外部工具契约](docs/external-tools.md)。
+
+- [PaperDesk](https://github.com/AnieerLhayK/PaperDesk)：Windows 桌面 PDF 论文阅读工作台，支持 Zotero 只读导入、双语对照、高亮与 Markdown 笔记。基于 [egg-pikaq/PaperDesk](https://github.com/egg-pikaq/PaperDesk) 独立演进，源码、上游署名与依赖许可保留在其各自仓库。

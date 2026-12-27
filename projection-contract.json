@@ -250,6 +250,10 @@
     "src/ai_workbench/theme.py",
     "src/ai_workbench/ui_polish.py",
     "tests/test_e_diary_theme.py",
-    "tests/test_ui_polish_and_regenerate.py"
+    "tests/test_ui_polish_and_regenerate.py",
+    "src/ai_workbench/external_tools.json",
+    "docs/external-tools.md",
+    "src/ai_workbench/external_tools.py",
+    "tests/test_external_tools.py"
   ]
 }

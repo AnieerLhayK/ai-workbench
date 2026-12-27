@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0",
+  "purpose": "Portable registry of external tools catalogued by ai-workbench; these tools remain independent repositories and are not workbench-owned source assets.",
+  "tools": [
+    {
+      "id": "paperdesk",
+      "display_name": "PaperDesk",
+      "boundary": "external_tool",
+      "ownership": "external_not_asset",
+      "launch_kind": "electron_app",
+      "config_key": "paperdesk",
+      "repository_url": "https://github.com/AnieerLhayK/PaperDesk",
+      "upstream_url": "https://github.com/egg-pikaq/PaperDesk",
+      "license_note": "Independent personal fork of egg-pikaq/PaperDesk; upstream attribution and dependency licenses stay with that repository.",
+      "summary": "Windows desktop PDF paper reading workbench with Zotero read-only import, bilingual reading, highlights and Markdown notes."
+    }
+  ]
+}

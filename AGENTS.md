@@ -35,6 +35,11 @@ commands without submitting model tasks. Terminal actions use launch/observe;
 service controls use start/stop/observe. Real terminal opening requires local
 process authority, while simulated testing requires no provider account.
 
+For registered external tools (catalogued non-assets such as PaperDesk) read
+[external tools](docs/external-tools.md) and `src/ai_workbench/external_tools.json`. Keep external
+tool source, dependencies and host paths outside this package and its public
+projection; store host launch paths only in the external `config.json`.
+
 Keep demo mode explicit. Preserve independent tool state and callback-based
 completion. Local deployment and real controls use their own approved host task;
 ordinary maintenance does not grant process, account or external authority.

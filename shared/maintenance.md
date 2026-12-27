@@ -56,6 +56,14 @@ arguments, and merge selected/recent project preferences externally. Detached
 terminal brokers survive window closure. A successful broker exit verifies
 handoff only; CLI errors and permissions remain visible in the terminal.
 
+For registered external tools load [external tools](../docs/external-tools.md).
+External tools are catalogued non-assets registered in portable `src/ai_workbench/external_tools.json`
+with `boundary="external_tool"` and `ownership="external_not_asset"`. Never place
+host paths in `src/ai_workbench/external_tools.json` or bundle external repositories into
+`projection-contract.json`. `ExternalToolLauncher` uses detached literal-argument
+launch/observe semantics; missing host configuration leaves the row disabled
+without blocking startup.
+
 Read [local controls](../docs/local-controls.md) for detached workers, process
 identity, timeouts, connection semantics and local deployment. Observed process
 state is authoritative; never treat a stale PID or installer as a ready device.
