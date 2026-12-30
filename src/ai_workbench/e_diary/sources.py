@@ -92,16 +92,90 @@ def _verify_opened_handle(stream, before, expected_resolved, brain_resolved):
     return opened
 
 
-def _balance_sessions(codex_docs, agy_docs, warnings, limit=140000):
+DEFAULT_SESSION_CHAR_LIMIT = 320_000
+DEFAULT_EVIDENCE_CHAR_LIMIT = 400_000
+PERSONAL_EVIDENCE_CHAR_LIMIT = 180_000
+_AGY_MAX_DIRS = 1000
+_AGY_FILE_BYTES = 16_000_000
+_AGY_SCAN_BYTES = 128_000_000
+
+
+def _limit_label(limit):
+    return f"{limit // 10000} 万字符" if limit >= 10000 and limit % 10000 == 0 else f"{limit:,} 字符"
+
+
+def _positive_int(config, key, default, warnings):
+    value = config.get(key)
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        warnings.append(f"{key} 配置无效（须为正整数），已使用默认值 {_limit_label(default)}")
+        return default
+    return value
+
+
+def _pack_agy_conversations(conversations, max_chars):
+    """Prioritize all user messages, then each conversation's final assistant reply, then earlier replies."""
+    chosen = {}
+    used, truncated = 0, False
+
+    def admit(key, doc):
+        nonlocal used, truncated
+        remaining = max_chars - used
+        if remaining <= 0:
+            truncated = True
+            return False
+        size = len(doc["body"])
+        if size <= remaining:
+            chosen[key] = doc
+            used += size
+            return True
+        chosen[key] = dict(doc, body=doc["body"][:remaining], coverage_limit="正文因 Antigravity 会话预算截短，不能推定未读部分")
+        used += remaining
+        truncated = True
+        return False
+
+    # Tier 1: user messages across all conversations (newest conversations first).
+    for ci, docs in enumerate(conversations):
+        for mi, doc in enumerate(docs):
+            if doc.get("role") == "user":
+                admit((ci, mi), doc)
+
+    # Tier 2: final assistant message per conversation (outcome / conclusion).
+    last_assistant = {}
+    for ci, docs in enumerate(conversations):
+        for mi in range(len(docs) - 1, -1, -1):
+            if docs[mi].get("role") == "assistant":
+                last_assistant[ci] = mi
+                admit((ci, mi), docs[mi])
+                break
+
+    # Tier 3: remaining assistant messages (newest conversations first).
+    for ci, docs in enumerate(conversations):
+        skip_mi = last_assistant.get(ci)
+        for mi, doc in enumerate(docs):
+            if doc.get("role") == "assistant" and mi != skip_mi:
+                admit((ci, mi), doc)
+
+    result = []
+    for ci, docs in enumerate(conversations):
+        for mi in range(len(docs)):
+            if (ci, mi) in chosen:
+                result.append(chosen[(ci, mi)])
+    return result, truncated
+
+
+def _balance_sessions(codex_docs, agy_docs, warnings, limit=DEFAULT_SESSION_CHAR_LIMIT):
+    label = _limit_label(limit)
     if not codex_docs:
         kept, _used, truncated = _take_within_budget(agy_docs, limit)
         if truncated:
-            warnings.append("Antigravity 会话资料达到 14 万字符读取上限；部分内容已截短或省略")
+            warnings.append(f"Antigravity 会话资料达到 {label}读取上限；部分内容已截短或省略")
         return kept
     if not agy_docs:
         kept, _used, truncated = _take_within_budget(codex_docs, limit)
         if truncated:
-            warnings.append("Codex 会话资料达到 14 万字符读取上限；部分内容已截短或省略")
+            warnings.append(f"Codex 会话资料达到 {label}读取上限；部分内容已截短或省略")
         return kept
     codex_total = sum(len(doc["body"]) for doc in codex_docs)
     agy_total = sum(len(doc["body"]) for doc in agy_docs)
@@ -124,7 +198,7 @@ def _balance_sessions(codex_docs, agy_docs, warnings, limit=140000):
     elif leftover > 0 and agy_trunc:
         agy_kept, agy_used, agy_trunc = _take_within_budget(agy_docs, agy_used + leftover)
     if codex_trunc or agy_trunc:
-        warnings.append("Codex 与 Antigravity 会话合计达到 14 万字符预算，已按可用份额保留并截短部分内容")
+        warnings.append(f"Codex 与 Antigravity 会话合计达到 {label}预算，已按可用份额保留并截短部分内容")
     return [*codex_kept, *agy_kept]
 
 
@@ -307,9 +381,10 @@ class Sources:
         executable = self.config.get("codex_cli")
         if not executable:
             raise DiaryError("未配置 Codex CLI")
+        self.session_warnings = []
+        max_chars = _positive_int(self.config, "session_char_limit", DEFAULT_SESSION_CHAR_LIMIT, self.session_warnings)
         server = AppServer(executable, self.config.get("staging_root") or str(self.library.root), cancelled)
         result, characters = [], 0
-        self.session_warnings = []
         try:
             for page in self._thread_pages(server, start):
                 for thread in page:
@@ -345,16 +420,18 @@ class Sources:
                                 "body": "\n".join(texts), "at": turn_at,
                                 "timing": "逐轮时间" if turn_at else "仅会话更新时间落在范围内，轮次日期未知，勿认定为本期完成",
                                 "origin": "codex"})
-                            if characters >= 140000:
-                                self.session_warnings.append("会话资料达到 14 万字符读取上限；请缩小时期以获得更完整覆盖")
+                            if characters >= max_chars:
+                                self.session_warnings.append(f"会话资料达到 {_limit_label(max_chars)}读取上限；请缩小时期或调大 session_char_limit 以获得更完整覆盖")
                                 return result
         finally:
             server.close()
         return result
 
-    def _agy_sessions(self, start, end, cancelled, *, max_chars=140000):
+    def _agy_sessions(self, start, end, cancelled, *, max_chars=None):
         """Read Antigravity transcript.jsonl files strictly read-only; never open private DBs."""
         self.agy_warnings = []
+        if max_chars is None:
+            max_chars = _positive_int(self.config, "session_char_limit", DEFAULT_SESSION_CHAR_LIMIT, self.agy_warnings)
         raw_roots = self.config.get("agy_data_roots") or []
         if isinstance(raw_roots, str):
             raw_roots = [line.strip() for line in raw_roots.splitlines() if line.strip()]
@@ -384,8 +461,8 @@ class Sources:
                         if cancelled.is_set():
                             raise DiaryError("任务已取消")
                         listed += 1
-                        if listed > 500:
-                            self.agy_warnings.append(f"Antigravity 会话目录达到 500 项扫描上限：{root.name}")
+                        if listed > _AGY_MAX_DIRS:
+                            self.agy_warnings.append(f"Antigravity 会话目录达到 {_AGY_MAX_DIRS} 项扫描上限：{root.name}")
                             break
                         if item.name in excluded or item.name in (".", "..") or os.sep in item.name or "/" in item.name:
                             continue
@@ -416,14 +493,15 @@ class Sources:
                 self.agy_warnings.append(f"无法读取 Antigravity 会话目录：{root.name}")
                 continue
         candidates.sort(key=lambda item: item[0], reverse=True)
-        result, seen_ids, characters, consumed = [], set(), 0, 0
+        conversations, seen_ids, consumed, skipped_no_user = [], set(), 0, 0
         for _mtime, conv_id, root, brain_resolved, transcript in candidates:
             if cancelled.is_set():
                 raise DiaryError("任务已取消")
-            if consumed >= 64_000_000:
-                self.agy_warnings.append("Antigravity 会话读取达到 64 MB 扫描上限，部分会话未读取")
+            if consumed >= _AGY_SCAN_BYTES:
+                self.agy_warnings.append(f"Antigravity 会话读取达到 {_AGY_SCAN_BYTES // 1_000_000} MB 扫描上限，部分会话未读取")
                 break
             file_bytes, bad_lines, truncated, oversized, missing_time, duplicate_steps = 0, 0, False, False, False, 0
+            has_any_user_input = False
             conv_docs = []
             brain = root / "brain"
             conv_dir = brain / conv_id
@@ -448,7 +526,7 @@ class Sources:
                     while True:
                         if cancelled.is_set():
                             raise DiaryError("任务已取消")
-                        remaining = min(8_000_000 - file_bytes, 64_000_000 - consumed)
+                        remaining = min(_AGY_FILE_BYTES - file_bytes, _AGY_SCAN_BYTES - consumed)
                         if remaining <= 0:
                             if file_bytes < opened.st_size:
                                 oversized = True
@@ -464,7 +542,7 @@ class Sources:
                             # Oversized line or stopped mid-record at the byte cap: discard remainder safely.
                             oversized = True
                             while raw and not raw.endswith(b"\n"):
-                                drain_cap = min(1_000_001, 8_000_000 - file_bytes, 64_000_000 - consumed)
+                                drain_cap = min(1_000_001, _AGY_FILE_BYTES - file_bytes, _AGY_SCAN_BYTES - consumed)
                                 if drain_cap <= 0:
                                     break
                                 raw = stream.readline(drain_cap)
@@ -490,6 +568,8 @@ class Sources:
                         content = record.get("content")
                         if not isinstance(content, str) or not content.strip():
                             continue
+                        if is_user:
+                            has_any_user_input = True
                         at = record.get("created_at")
                         if not isinstance(at, str) or not at.strip():
                             missing_time = True
@@ -521,6 +601,10 @@ class Sources:
             except OSError:
                 self.agy_warnings.append(f"Antigravity 会话无法读取：{conv_id[:8]}")
                 continue
+            if not has_any_user_input:
+                if conv_docs:
+                    skipped_no_user += 1
+                continue
             if bad_lines:
                 self.agy_warnings.append(f"Antigravity 会话存在损坏行，已跳过：{conv_id[:8]}（{bad_lines} 行）")
             if duplicate_steps:
@@ -531,18 +615,13 @@ class Sources:
                 self.agy_warnings.append(f"Antigravity 会话达到单文件或总读取预算，部分内容未读取：{conv_id[:8]}")
             if missing_time:
                 self.agy_warnings.append(f"Antigravity 会话部分消息缺少时间，已跳过：{conv_id[:8]}")
-            for doc in conv_docs:
-                size = len(doc["body"])
-                remaining = max_chars - characters
-                if remaining <= 0:
-                    self.agy_warnings.append("Antigravity 会话资料达到 14 万字符读取上限；请缩小时期以获得更完整覆盖")
-                    return result
-                if size > remaining:
-                    result.append(dict(doc, body=doc["body"][:remaining], coverage_limit="正文因 Antigravity 会话预算截短，不能推定未读部分"))
-                    self.agy_warnings.append("Antigravity 会话资料达到 14 万字符读取上限；请缩小时期以获得更完整覆盖")
-                    return result
-                characters += size
-                result.append(doc)
+            if conv_docs:
+                conversations.append(conv_docs)
+        if skipped_no_user:
+            self.agy_warnings.append(f"已跳过 {skipped_no_user} 个无用户输入的子代理/纯助手 Antigravity 会话")
+        result, capped = _pack_agy_conversations(conversations, max_chars)
+        if capped:
+            self.agy_warnings.append(f"Antigravity 会话资料达到 {_limit_label(max_chars)}读取上限（已优先保留全部用户输入与各会话最后回复）；可缩小时期或调大 session_char_limit")
         return result
 
     def _thread_pages(self, server, start):
@@ -631,6 +710,9 @@ class Sources:
                     if request["kind"] == "personal":
                         evidence["evidence_role"] = "self_report" if doc.get("role") == "user" and in_period(doc.get("at"), start, end) else "auxiliary_context"
                     documents.append(evidence)
+        session_limit = _positive_int(self.config, "session_char_limit", DEFAULT_SESSION_CHAR_LIMIT, warnings)
+        default_total = PERSONAL_EVIDENCE_CHAR_LIMIT if request["kind"] == "personal" else DEFAULT_EVIDENCE_CHAR_LIMIT
+        total_limit = _positive_int(self.config, "evidence_char_limit", default_total, warnings)
         if request["kind"] != "personal":
             codex_docs, agy_docs = [], []
             if self.config.get("read_codex", True):
@@ -644,14 +726,14 @@ class Sources:
             if read_agy is True:
                 progress("读取 Antigravity 会话")
                 try:
-                    agy_docs = self._agy_sessions(start, end, cancelled)
+                    agy_docs = self._agy_sessions(start, end, cancelled, max_chars=session_limit)
                     warnings += self.agy_warnings
                 except (DiaryError, OSError) as error:
                     warnings.append(str(error))
             elif read_agy not in (False, None):
                 warnings.append("read_agy 配置无效（须为布尔值），未读取 AGY 会话")
             if codex_docs or agy_docs:
-                documents += _balance_sessions(codex_docs, agy_docs, warnings)
+                documents += _balance_sessions(codex_docs, agy_docs, warnings, limit=session_limit)
         if request["kind"] != "personal":
             for source in self.settings.data["sources"]:
                 if not source.get("enabled"):
@@ -751,10 +833,10 @@ class Sources:
                 continue
             if doc.get("origin") == "personal_archive":
                 reserved_archive -= len(doc["body"])
-            limit = 180000 - reserved_archive
+            limit = total_limit - reserved_archive
             if count + len(doc["body"]) > limit:
-                warnings.append("资料达到单次 18 万字符上限，部分材料未纳入；可缩小范围后生成")
-                if request["kind"] != "personal" or count >= 180000:
+                warnings.append(f"资料达到单次 {_limit_label(total_limit)}上限，部分材料未纳入；可缩小范围或调大 evidence_char_limit 后生成")
+                if request["kind"] != "personal" or count >= total_limit:
                     break
                 doc = dict(doc, body=doc["body"][:max(0, limit-count)], coverage_limit="正文因单次材料预算截短，不能推定未读部分")
                 if not doc["body"]:

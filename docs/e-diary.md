@@ -172,12 +172,20 @@ tool outputs and system messages are skipped. Conversation IDs observed during
 e-Diary's own Antigravity generation requests are recorded in
 `own_agy_conversations` and excluded from future collection, including when
 cleanup fails. Truncated messages, malformed lines, missing directories, link
-roots and budget caps leave coverage warnings. Titles, workspace URIs and
-subagent parent links are not present in `transcript.jsonl`. When both Codex
-and Antigravity sessions exceed the shared 140,000-character session slice, the
-budget is balanced across both sources with unused capacity spilling over.
-Personal reviews do not read Antigravity sessions, and demo mode forces
-`read_agy` off.
+roots and budget caps leave coverage warnings. Conversations with no
+`USER_EXPLICIT` `USER_INPUT` anywhere in their transcript (such as subagent-only
+outputs) are skipped with a count warning. Within the session budget, AGY packs
+all user messages first, then each conversation's final assistant reply, and
+finally earlier assistant replies, preserving chronological order within each
+conversation. Titles, workspace URIs and subagent parent links are not present
+in `transcript.jsonl`. Development/work/report tasks default to a
+320,000-character session slice and a 400,000-character total evidence budget
+(both overridable via positive integers `session_char_limit` and
+`evidence_char_limit` in external configuration). When both Codex and
+Antigravity sessions exceed the shared session slice, the budget is balanced
+across both sources with unused capacity spilling over. Personal reviews retain
+the 180,000-character default budget, do not read Antigravity sessions, and
+demo mode forces `read_agy` off.
 
 Import a ChatGPT export ZIP containing `conversations.json`, a JSON export or a
 single Markdown/text conversation. Mapping-node parent/children links retain
@@ -277,9 +285,12 @@ evidence; explain material limitations briefly rather than throughout the prose.
 Personal tasks do not scan registered project sources or Codex sessions.
 
 Normal personal prose is 600–2000 characters; insufficient evidence may produce a
-shorter response with a brief explanation. There is no enforced minimum; bodies
-over 2000 non-whitespace characters are rejected before saving, including merged
-catch-up periods. A style snapshot controls expression, not these requirements.
+shorter response with a brief explanation. There is no enforced minimum; when a
+development, work or personal draft exceeds 2000 non-whitespace characters,
+e-Diary performs one bounded revision pass on that draft to compress it within
+the limit before saving (and records a coverage note). Drafts that still exceed
+2000 characters after that revision are rejected without saving, including
+merged catch-up periods. A style snapshot controls expression, not these requirements.
 Personal reviews retain the existing generation controls and scheduling.
 Automated checks use synthetic evidence without changing private coverage;
 actual narrative quality remains a separate user assessment.

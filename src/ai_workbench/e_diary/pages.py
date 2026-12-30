@@ -66,6 +66,15 @@ class Preferences(QWidget):
     runtime_saved = Signal()
     capabilities_ready = Signal(str, object)
 
+    @staticmethod
+    def tidy_form(form):
+        """Labels above fields on one 640px column: scannable and resize-safe."""
+        form.setRowWrapPolicy(QFormLayout.WrapAllRows)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        form.setVerticalSpacing(8)
+        form.setHorizontalSpacing(16)
+        form.setContentsMargins(0, 8, 0, 8)
+
     def __init__(self, settings, config, on_theme):
         super().__init__()
         self.settings, self.config = settings, config
@@ -77,14 +86,17 @@ class Preferences(QWidget):
         scroll.setWidget(body)
         outer.addWidget(scroll)
         layout = QVBoxLayout(body)
-        layout.setContentsMargins(32, 26, 32, 26)
+        layout.setContentsMargins(40, 28, 40, 28)
         layout.addWidget(heading("设置"))
         category_layout = QHBoxLayout()
+        category_layout.setSpacing(24)
         self.category_list = QListWidget()
-        self.category_list.setMaximumWidth(160)
+        self.category_list.setFixedWidth(168)
         self.categories = QStackedWidget()
-        category_layout.addWidget(self.category_list)
+        category_layout.addWidget(self.category_list, 0, Qt.AlignTop)
+        self.categories.setMaximumWidth(640)
         category_layout.addWidget(self.categories, 1)
+        category_layout.addStretch(0)
         layout.addLayout(category_layout)
         forms = {}
         for name in ("Agent", "路径", "写作", "外观"):
@@ -99,6 +111,7 @@ class Preferences(QWidget):
                 description.setWordWrap(True)
                 page_layout.addWidget(description)
             forms[name] = QFormLayout()
+            self.tidy_form(forms[name])
             page_layout.addLayout(forms[name])
             self.categories.addWidget(page)
             self.category_list.addItem(name)
@@ -119,21 +132,26 @@ class Preferences(QWidget):
         self.provider.setCurrentIndex(max(0, self.provider.findData(config.get("provider", "codex"))))
         form.addRow("生成服务商", self.provider)
         self.agent_sections = {}
+        self.section_buttons = {}
+        active_provider = self.provider.currentData()
         agent_layout = self.categories.widget(0).layout()
         for agent, title in (("deepseek", "DeepSeek Harness"), ("codex", "Codex"), ("agy", "Antigravity CLI")):
             button = QPushButton("▾  " + title)
             button.setObjectName("settingsSection")
             button.setCheckable(True)
-            button.setChecked(agent == "deepseek")
+            expanded = agent == active_provider
+            button.setChecked(expanded)
             content = QWidget()
             content_form = QFormLayout(content)
+            self.tidy_form(content_form)
             button.toggled.connect(content.setVisible)
             button.toggled.connect(lambda checked, widget=button, label=title: widget.setText(("▾  " if checked else "▸  ") + label))
-            content.setVisible(agent == "deepseek")
-            button.setText(("▾  " if agent == "deepseek" else "▸  ") + title)
+            content.setVisible(expanded)
+            button.setText(("▾  " if expanded else "▸  ") + title)
             agent_layout.addWidget(button)
             agent_layout.addWidget(content)
             self.agent_sections[agent] = content_form
+            self.section_buttons[agent] = button
         form = self.agent_sections["deepseek"]
         self.auth = QComboBox()
         self.auth.addItem("官方账号", "account")
@@ -163,6 +181,8 @@ class Preferences(QWidget):
         form.setRowVisible(self.key_button, self.auth.currentData() == "api_key")
         form.setRowVisible(self.login_button, self.auth.currentData() == "account")
         self.model_choices, self.effort_choices, self.capabilities = {}, {}, {}
+        self.refresh_buttons = {}
+        self.refreshing_agents = set()
         self.loaded_agents = set()
         self.effort_initialized = set()
         self.refresh_epoch = {"codex": 0, "deepseek": 0, "agy": 0}
@@ -185,7 +205,9 @@ class Preferences(QWidget):
             refresh.setMaximumWidth(210)
             refresh.clicked.connect(lambda _checked=False, name=agent: self.refresh_capabilities(name))
             refresh.setEnabled(not config.get("demo"))
+            self.refresh_buttons[agent] = refresh
             target.addRow("服务能力", refresh)
+        self.provider.currentIndexChanged.connect(self.on_provider_changed)
         self.capabilities_ready.connect(self.set_capabilities)
         self.fields = {}
         for key, label in (("codex_cli", "Codex CLI"), ("prose_path", "prose.md（留空使用内置规范）"), ("zf_root", "user-style 同步源目录"),
@@ -280,11 +302,29 @@ class Preferences(QWidget):
         if ok and value.strip():
             self.start_auth("save_key", key=value.strip())
 
+    def on_provider_changed(self):
+        selected = self.provider.currentData()
+        for agent, button in self.section_buttons.items():
+            button.setChecked(agent == selected)
+        if not self.config.get("demo") and selected in self.refresh_epoch:
+            has_models = bool(self.capabilities.get(selected, {}).get("models"))
+            if not has_models and selected not in self.refreshing_agents:
+                self.refresh_capabilities(selected)
+
     def refresh_capabilities(self, agent):
         if self.config.get("demo") or (agent == "deepseek" and self.auth_busy):
             return
         self.refresh_epoch[agent] += 1
         epoch = self.refresh_epoch[agent]
+        self.refreshing_agents.add(agent)
+        button = self.refresh_buttons.get(agent)
+        if button is not None:
+            button.setEnabled(False)
+            button.setText("正在刷新…")
+        if agent == "deepseek":
+            self.auth_status.setText("正在检查连接与可用模型…")
+        elif agent == "agy":
+            self.agy_status.setText("正在检查连接与可用模型…")
         config = dict(self.config)
         def work():
             try:
@@ -305,6 +345,11 @@ class Preferences(QWidget):
     def set_capabilities(self, agent, value):
         if value.get("_epoch", self.refresh_epoch[agent]) != self.refresh_epoch[agent]:
             return
+        self.refreshing_agents.discard(agent)
+        button = self.refresh_buttons.get(agent)
+        if button is not None:
+            button.setEnabled(not self.config.get("demo"))
+            button.setText("刷新可用模型与状态")
         if agent == "deepseek" and self.auth_busy:
             return
         if agent == "deepseek" and value.get("_auth", self.auth.currentData()) != self.auth.currentData():
@@ -524,12 +569,19 @@ class Preferences(QWidget):
                 self.message.setText(f"{'user-style 同步源目录' if key == 'zf_root' else key} 必须为绝对路径")
                 return
         try:
+            previous = dict(self.config)
             self.settings.update(runtime=runtime)
             self.config.update(runtime)
             self.message.setText("运行设置已保存，下次任务使用最新配置。")
             self.runtime_saved.emit()
-            self.refresh_capabilities("deepseek")
-            self.refresh_capabilities("agy")
+            if (previous.get("deepseek_cli") or "") != (runtime.get("deepseek_cli") or "") or (previous.get("deepseek_auth") or "account") != (runtime.get("deepseek_auth") or "account"):
+                self.refresh_capabilities("deepseek")
+            if (previous.get("codex_cli") or "") != (runtime.get("codex_cli") or ""):
+                self.refresh_capabilities("codex")
+            if (previous.get("agy_cli") or "") != (runtime.get("agy_cli") or ""):
+                self.refresh_capabilities("agy")
+            elif runtime["provider"] in self.refresh_epoch and not self.capabilities.get(runtime["provider"], {}).get("models") and runtime["provider"] not in self.refreshing_agents:
+                self.refresh_capabilities(runtime["provider"])
         except OSError as error:
             self.message.setText(str(error))
 
@@ -766,16 +818,21 @@ class CyclePage(QWidget):
         scroll.setWidget(body)
         outer.addWidget(scroll)
         layout = QVBoxLayout(body)
-        layout.setContentsMargins(32, 26, 32, 26)
+        layout.setContentsMargins(40, 28, 40, 28)
+        layout.setSpacing(12)
         layout.addWidget(heading("周期设置"))
         note = QLabel("打开后立即检查补做；仅在程序打开期间运行。同类积压合并一份，覆盖至最近一次配置的执行时刻。")
+        note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(note)
         self.table = QTableWidget(3, 6)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setHorizontalHeaderLabels(["内容", "自动生成", "间隔", "下次执行", "状态", "重试"])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.table.verticalHeader().hide()
+        self.table.setShowGrid(False)
+        self.table.setFocusPolicy(Qt.NoFocus)
         self.controls = {}
         self.units = {}
         self.retry_buttons = {}
@@ -785,6 +842,7 @@ class CyclePage(QWidget):
             enabled = Switch()
             enabled.setChecked(rule["enabled"])
             days = QSpinBox()
+            days.setMinimumHeight(34)
             days.setRange(1, 366)
             weeks = rule["days"] % 7 == 0
             days.setValue(rule["days"] // 7 if weeks else rule["days"])
@@ -808,11 +866,17 @@ class CyclePage(QWidget):
             self.table.setCellWidget(row, 1, switch_host)
             self.table.setCellWidget(row, 2, interval)
             retry = QPushButton("重试")
+            retry.setObjectName("ghost")
             retry.clicked.connect(lambda checked=False, k=kind: self.retry_requested.emit(k))
             self.retry_buttons[kind] = retry
-            self.table.setCellWidget(row, 5, retry)
-            self.table.setRowHeight(row, 64)
-        self.table.setFixedHeight(255)
+            retry_host = QWidget()
+            retry_layout = QHBoxLayout(retry_host)
+            retry_layout.setContentsMargins(6, 8, 6, 8)
+            retry_layout.addWidget(retry)
+            retry_layout.addStretch()
+            self.table.setCellWidget(row, 5, retry_host)
+            self.table.setRowHeight(row, 56)
+        self.table.setFixedHeight(40 + 3 * 56 + 2)
         layout.addWidget(self.table)
         time_row = QHBoxLayout()
         self.clock = QTimeEdit()
@@ -826,7 +890,7 @@ class CyclePage(QWidget):
         save.clicked.connect(self.save)
         time_row.addWidget(save)
         layout.addLayout(time_row)
-        layout.addSpacing(35)
+        layout.addSpacing(24)
         layout.addWidget(heading("生成任务"))
         self.task = QLabel()
         self.task.setWordWrap(True)
@@ -880,9 +944,11 @@ class SourcePage(QWidget):
         super().__init__()
         self.settings, self.sources = settings, sources
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(32, 26, 32, 26)
+        layout.setContentsMargins(40, 28, 40, 28)
+        layout.setSpacing(12)
         layout.addWidget(heading("资料来源"))
         note = QLabel("Git 集合只发现直接子项目。普通目录用于工作总结，首次保存将现有文本和 PPTX 建为背景；以后按内容变化纳入，并说明迟到材料的时间限制。")
+        note.setObjectName("muted")
         note.setWordWrap(True)
         layout.addWidget(note)
         self.table = QTableWidget(0, 3)
@@ -971,13 +1037,15 @@ class ReportPage(QWidget):
         self.reports, self.settings, self.jobs = reports, settings, jobs
         self.extra_paths = []
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(28, 26, 28, 22)
+        layout.setContentsMargins(40, 28, 40, 24)
         layout.addWidget(heading("主题汇报"))
         splitter = QSplitter()
         layout.addWidget(splitter, 1)
         tabs = QTabWidget()
         form_widget = QWidget()
         form = QVBoxLayout(form_widget)
+        form.setContentsMargins(0, 12, 12, 0)
+        form.setSpacing(8)
         self.provider_label = QLabel()
         self.refresh_provider()
         form.addWidget(self.provider_label)
@@ -1001,24 +1069,31 @@ class ReportPage(QWidget):
         dates.addWidget(self.start)
         dates.addWidget(QLabel("—"))
         dates.addWidget(self.end)
+        dates.addStretch()
         form.addLayout(dates)
         form.addWidget(QLabel("补充要求"))
         self.prompt = QTextEdit()
         self.prompt.setPlaceholderText("说明关注内容、所需数据及文件格式。额外绝对路径可单独占一行或使用引号。")
         form.addWidget(self.prompt, 1)
         checks = QHBoxLayout()
+        checks.setSpacing(18)
         self.include = {}
         for key in ("diary", "development", "work"):
             check = QCheckBox(KINDS[key])
             check.setChecked(True)
             self.include[key] = check
             checks.addWidget(check)
+        checks.addStretch()
+        form.addLayout(checks)
+        style_checks = QHBoxLayout()
+        style_checks.setSpacing(18)
         self.zf = QCheckBox("user-style 风格")
-        checks.addWidget(self.zf)
+        style_checks.addWidget(self.zf)
         self.personal_archive = QCheckBox("使用已确认个人档案")
         self.personal_archive.setChecked(False)
-        checks.addWidget(self.personal_archive)
-        form.addLayout(checks)
+        style_checks.addWidget(self.personal_archive)
+        style_checks.addStretch()
+        form.addLayout(style_checks)
         add = QPushButton("本次补充资料…")
         add.setEnabled(not jobs.config.get("demo"))
         add.clicked.connect(self.add_extra)

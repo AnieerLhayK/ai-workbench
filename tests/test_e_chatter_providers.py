@@ -324,7 +324,21 @@ def test_agy_account_parses_status_and_models(monkeypatch, tmp_path):
         return fake_run(cmd, **kwargs)
 
     monkeypatch.setattr("ai_workbench.e_chatter.agy.subprocess.run", unavailable)
-    assert not Agy(tmp_path, str(fake_cli)).account()["connected"]
+    timeout_account = Agy(tmp_path, str(fake_cli)).account()
+    assert not timeout_account["connected"] and "超时" in timeout_account["label"]
+
+    attempts = {"models": 0}
+    def flaky_models(cmd, **kwargs):
+        if cmd[1:] == ["models"]:
+            attempts["models"] += 1
+            if attempts["models"] == 1:
+                return SimpleNamespace(returncode=1, stdout="", stderr="Error: timed out waiting for available models\n")
+        return fake_run(cmd, **kwargs)
+
+    monkeypatch.setattr("ai_workbench.e_chatter.agy.subprocess.run", flaky_models)
+    recovered = Agy(tmp_path, str(fake_cli)).account()
+    assert recovered["connected"] is True and attempts["models"] == 2
+    assert "2 个可用模型" in recovered["label"]
 
 
 def test_agy_generate_streams_cleans_conversation_and_rejects_tool_calls(monkeypatch, tmp_path):

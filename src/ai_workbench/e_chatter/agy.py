@@ -150,6 +150,7 @@ class Agy:
         try:
             status = subprocess.run(
                 [exe, "login", "--status"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -163,22 +164,44 @@ class Agy:
             return {"connected": False, "label": "Antigravity CLI 尚未登录，请先完成登录", "models": []}
         if cancelled is not None and cancelled.is_set():
             raise ChatterError("请求已取消")
-        try:
-            listed = subprocess.run(
-                [exe, "models"],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                creationflags=_creationflags(),
-                timeout=25,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return {"connected": False, "label": "已登录，但读取模型列表失败或超时", "models": []}
-        models = parse_models(listed.stdout) if listed.returncode == 0 else []
-        if not models:
-            return {"connected": False, "label": "未能获取 Antigravity 可用模型列表", "models": []}
-        return {"connected": True, "label": "Antigravity CLI 已连接", "models": models}
+        timed_out = False
+        models = []
+        for attempt in range(2):
+            if cancelled is not None and cancelled.is_set():
+                raise ChatterError("请求已取消")
+            try:
+                listed = subprocess.run(
+                    [exe, "models"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=_creationflags(),
+                    timeout=25,
+                )
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                if attempt == 0:
+                    continue
+                return {"connected": False, "label": "已登录，但拉取模型列表超时，请点击刷新重试", "models": []}
+            except OSError:
+                return {"connected": False, "label": "已登录，但无法启动模型列表查询", "models": []}
+            if listed.returncode == 0:
+                models = parse_models(listed.stdout)
+                if models:
+                    return {"connected": True, "label": f"Antigravity CLI 已连接（{len(models)} 个可用模型）", "models": models}
+                break
+            err_text = (listed.stderr or "").lower()
+            if "timed out" in err_text or "timeout" in err_text:
+                timed_out = True
+                if attempt == 0:
+                    continue
+                break
+            break
+        if timed_out:
+            return {"connected": False, "label": "已登录，但拉取模型列表超时，请点击刷新重试", "models": []}
+        return {"connected": False, "label": "未能获取 Antigravity 可用模型列表，请点击刷新重试", "models": []}
 
     def authenticate(self, action: str, **values) -> dict:
         if action not in ("login", "cancel", "logout"):

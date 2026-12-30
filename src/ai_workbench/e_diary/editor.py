@@ -14,14 +14,17 @@ from .reports import paint_chart
 from .style import is_dark
 
 
+COLUMN_WIDTH = 720
+
+
 class Chart(QWidget):
-    def __init__(self, chart, settings):
+    def __init__(self, chart, settings, show_title=True):
         super().__init__()
-        self.chart, self.settings = chart, settings
-        self.setMinimumHeight(230)
+        self.chart, self.settings, self.show_title = chart, settings, show_title
+        self.setMinimumHeight(220)
 
     def paintEvent(self, event):
-        paint_chart(self, self.chart, dark=is_dark(self.settings.data["theme"]), width=self.width(), height=self.height())
+        paint_chart(self, self.chart, dark=is_dark(self.settings.data["theme"]), width=self.width(), height=self.height(), show_title=self.show_title)
 
 
 class Editor(QWidget):
@@ -38,28 +41,44 @@ class Editor(QWidget):
         self.timer.setSingleShot(True)
         self.timer.setInterval(800)
         self.timer.timeout.connect(self.save)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(32, 28, 32, 20)
-        outer.setSpacing(10)
+        shell = QHBoxLayout(self)
+        shell.setContentsMargins(32, 24, 32, 16)
+        # One centred reading column: header, title, tags, toolbar and body share its left edge.
+        self.column = QWidget()
+        self.column.setMaximumWidth(COLUMN_WIDTH)
+        self.column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        shell.addStretch()
+        shell.addWidget(self.column, 1)
+        shell.addStretch()
+        outer = QVBoxLayout(self.column)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(8)
         header = QHBoxLayout()
+        header.setSpacing(8)
         self.date = QDateEdit(QDate.currentDate())
         self.date.setDisplayFormat("yyyy-MM-dd")
         self.date.setCalendarPopup(True)
         self.period = QLabel()
+        self.period.setObjectName("muted")
         self.status = QLabel("尚未保存")
         self.status.setObjectName("muted")
         self.regen = QPushButton("重新生成")
         self.regen.clicked.connect(lambda: self.regenerate.emit(self.record))
-        self.comparison = QPushButton("生成对比版")
-        self.comparison.clicked.connect(lambda: self.compare.emit(self.record))
-        overflow = QPushButton("…")
+        overflow = QPushButton("⋯")
+        overflow.setObjectName("ghost")
+        overflow.setAccessibleName("更多操作")
+        overflow.setToolTip("更多操作")
         menu = QMenu(overflow)
+        self.comparison = menu.addAction("生成对比版", lambda: self.compare.emit(self.record))
         self.history_action = menu.addAction("查看历史版本", self.history)
+        menu.addSeparator()
         self.remove = menu.addAction("删除这篇记录", self.delete)
         overflow.setMenu(menu)
+        self.preview_button = QPushButton("预览")
+        self.preview_button.clicked.connect(self.toggle_preview)
         header.addWidget(self.date)
         header.addStretch()
-        for widget in (self.status, self.regen, self.comparison, overflow): header.addWidget(widget)
+        for widget in (self.status, self.regen, self.preview_button, overflow): header.addWidget(widget)
         outer.addLayout(header)
         outer.addWidget(self.period)
         self.title = QLineEdit()
@@ -77,6 +96,7 @@ class Editor(QWidget):
         toolbar.setContentsMargins(0, 0, 0, 0)
         for label, marker in (("B", "**"), ("I", "*"), ("标题", "## "), ("列表", "- "), ("引用", "> ")):
             button = QPushButton(label)
+            button.setObjectName("ghost")
             button.clicked.connect(lambda checked=False, m=marker: self.markup(m))
             toolbar.addWidget(button)
         toolbar.addStretch()
@@ -84,9 +104,6 @@ class Editor(QWidget):
         self.extension.addItems([".md", ".txt"])
         self.extension.currentTextChanged.connect(self.changed)
         toolbar.addWidget(self.extension)
-        self.preview_button = QPushButton("预览")
-        self.preview_button.clicked.connect(self.toggle_preview)
-        header.addWidget(self.preview_button)
         outer.addWidget(self.toolbar_widget)
         self.stack = QStackedWidget()
         self.body = QTextEdit()
@@ -112,12 +129,10 @@ class Editor(QWidget):
         self.read_layout.addWidget(self.chart_toggle)
         self.stack.addWidget(self.body)
         self.stack.addWidget(self.reading)
-        self.stack.setMaximumWidth(760)
-        column = QHBoxLayout()
-        column.addWidget(self.stack, 1)
-        outer.addLayout(column, 1)
+        outer.addWidget(self.stack, 1)
         footer = QHBoxLayout()
         self.sources = QPushButton("查看依据")
+        self.sources.setObjectName("ghost")
         self.sources.clicked.connect(self.show_sources)
         self.restore = QPushButton("从回收站恢复")
         self.restore.clicked.connect(self.restore_record)
@@ -161,9 +176,10 @@ class Editor(QWidget):
         self.count.clear()
         self.message.clear()
         self.period.clear()
-        for widget in (self.generated_label, self.regen, self.comparison, self.sources, self.restore,
+        for widget in (self.generated_label, self.regen, self.sources, self.restore,
                        self.reload_button, self.keep_button, self.period):
             widget.hide()
+        self.comparison.setVisible(False)
         self.date.setVisible(kind == "diary")
         self.tags.setVisible(kind == "diary")
         self.toolbar_widget.setVisible(kind == "diary")
@@ -203,7 +219,7 @@ class Editor(QWidget):
         self.extension.setCurrentText(record.get("format", ".md"))
         self.body.setPlainText(record["body"])
         block = QTextBlockFormat()
-        block.setLineHeight(175, 1)
+        block.setLineHeight(170, 1)
         cursor = QTextCursor(self.body.document())
         cursor.select(QTextCursor.Document)
         cursor.mergeBlockFormat(block)
@@ -324,7 +340,7 @@ class Editor(QWidget):
         else:
             self.preview.setPlainText(text)
         block = QTextBlockFormat()
-        block.setLineHeight(175, 1)
+        block.setLineHeight(170, 1)
         block.setBottomMargin(18)
         cursor = QTextCursor(self.preview.document())
         cursor.select(QTextCursor.Document)
@@ -338,7 +354,7 @@ class Editor(QWidget):
         collapsible = bool(charts) and self.record.get("kind") in ("development", "work") and not self.record.get("deleted")
         self.chart_toggle.setVisible(collapsible)
         if charts:
-            self.chart = Chart(charts[0], self.settings)
+            self.chart = Chart(charts[0], self.settings, show_title=not collapsible)
             self.read_layout.addWidget(self.chart)
             self.chart.setVisible(not collapsible or self.chart_toggle.isChecked())
 

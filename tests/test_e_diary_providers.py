@@ -205,3 +205,36 @@ def test_settings_persists_read_agy_and_roots_and_rejects_relative_root(qt_app, 
     assert settings.data["runtime"]["agy_data_roots"] == [valid_root]
     assert config["read_agy"] is True
     assert config["agy_data_roots"] == [valid_root]
+
+
+def test_provider_switch_expands_section_and_refreshes_with_busy_state(qt_app, tmp_path, monkeypatch):
+    from ai_workbench.e_diary.pages import Preferences
+    from ai_workbench.e_diary.settings import Settings
+    config = {"codex_cli": str(tmp_path / "codex.exe"), "staging_root": str(tmp_path), "provider": "agy"}
+    settings = Settings(tmp_path, config)
+    page = Preferences(settings, config, lambda _: None)
+    assert page.section_buttons["agy"].isChecked() is True
+    assert page.section_buttons["deepseek"].isChecked() is False
+
+    refreshed = []
+    monkeypatch.setattr(page, "refresh_capabilities", lambda name: refreshed.append(name))
+    page.provider.setCurrentIndex(page.provider.findData("codex"))
+    assert page.section_buttons["codex"].isChecked() is True
+    assert page.section_buttons["agy"].isChecked() is False
+    assert refreshed == ["codex"]
+
+    # Already-loaded provider should not auto-refresh on switch or unrelated save.
+    page.capabilities["agy"] = {"connected": True, "models": [{"id": "m1", "name": "M1", "efforts": []}]}
+    page.provider.setCurrentIndex(page.provider.findData("agy"))
+    assert page.section_buttons["agy"].isChecked() is True
+    assert refreshed == ["codex"]
+    page.save()
+    assert refreshed == ["codex"]
+
+    # Real busy-state transitions on refresh button and status label.
+    monkeypatch.undo()
+    page.refresh_buttons["agy"].setEnabled(True)
+    page.set_capabilities("agy", {"_epoch": page.refresh_epoch["agy"], "connected": False, "label": "已登录，但拉取模型列表超时，请点击刷新重试", "models": []})
+    assert page.refresh_buttons["agy"].isEnabled() is True
+    assert page.refresh_buttons["agy"].text() == "刷新可用模型与状态"
+    assert "超时" in page.agy_status.text()

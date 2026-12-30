@@ -20,7 +20,7 @@ class EntryDelegate(QStyledItemDelegate):
         self.settings = settings
 
     def sizeHint(self, option, index):
-        return QSize(240, 104)
+        return QSize(240, 80)
 
     def paint(self, painter, option, index):
         lines = index.data(Qt.DisplayRole).split("\n", 2)
@@ -31,22 +31,24 @@ class EntryDelegate(QStyledItemDelegate):
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(tokens.selected))
-            painter.drawRoundedRect(option.rect.adjusted(0, 3, 0, -3), 8, 8)
+            painter.drawRoundedRect(option.rect.adjusted(0, 2, 0, -2), 8, 8)
             painter.setBrush(QColor(tokens.accent))
-            painter.drawRoundedRect(QRect(option.rect.x() + 1, option.rect.y() + 18, 3, option.rect.height() - 36), 1.5, 1.5)
+            painter.drawRoundedRect(QRect(option.rect.x() + 5, option.rect.y() + 16, 3, option.rect.height() - 32), 1.5, 1.5)
         elif option.state & QStyle.State_MouseOver:
             painter.setRenderHint(QPainter.Antialiasing)
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor(tokens.rail))
-            painter.drawRoundedRect(option.rect.adjusted(0, 3, 0, -3), 8, 8)
+            painter.drawRoundedRect(option.rect.adjusted(0, 2, 0, -2), 8, 8)
+        # Three levels: date (12 muted), title (15 bold), excerpt (13 muted).
+        sizes, tops = (12, 15, 13), (10, 28, 50)
         for row, line in enumerate(lines):
             font = QFont()
             font.setFamilies(FONT_FAMILIES)
-            font.setPixelSize(17 if row == 1 else 13)
+            font.setPixelSize(sizes[row])
             font.setWeight(QFont.Bold if row == 1 else QFont.Normal)
             painter.setFont(font)
             painter.setPen(QColor(tokens.text if row == 1 else tokens.muted))
-            rectangle = QRect(option.rect.x() + 16, option.rect.y() + 12 + row * 26, option.rect.width() - 28, 24)
+            rectangle = QRect(option.rect.x() + 18, option.rect.y() + tops[row], option.rect.width() - 30, 22)
             painter.drawText(rectangle, Qt.AlignVCenter | Qt.AlignLeft, painter.fontMetrics().elidedText(line, Qt.ElideRight, rectangle.width()))
         painter.restore()
 
@@ -68,10 +70,10 @@ class DiaryWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         self.rail = QWidget()
         self.rail.setObjectName("rail")
-        self.rail.setFixedWidth(239)
+        self.rail.setFixedWidth(240)
         nav = QVBoxLayout(self.rail)
-        nav.setContentsMargins(16, 18, 16, 18)
-        nav.setSpacing(7)
+        nav.setContentsMargins(16, 20, 16, 16)
+        nav.setSpacing(4)
         brand_row = QHBoxLayout()
         brand_row.setSpacing(10)
         mark = QWidget()
@@ -82,11 +84,12 @@ class DiaryWindow(QMainWindow):
         brand_row.addWidget(mark)
         brand_row.addWidget(brand, 1)
         nav.addLayout(brand_row)
+        nav.addSpacing(8)
         new = QPushButton("＋  新建日记")
-        new.setObjectName("primary")
+        new.setObjectName("railNew")
         new.clicked.connect(self.new_entry)
         nav.addWidget(new)
-        nav.addSpacing(16)
+        nav.addSpacing(12)
         self.navigation = {}
         for key in ("diary", "development", "work", "personal", "report"):
             if key == "personal":
@@ -96,7 +99,7 @@ class DiaryWindow(QMainWindow):
                 nav.addWidget(line)
             button = QPushButton("  " + KINDS.get(key, "主题汇报"))
             button.setCheckable(True)
-            button.setIconSize(QSize(23, 23))
+            button.setIconSize(QSize(18, 18))
             button.clicked.connect(lambda checked=False, k=key: self.navigate(k))
             nav.addWidget(button)
             self.navigation[key] = button
@@ -104,7 +107,7 @@ class DiaryWindow(QMainWindow):
         for key, label in (("sources", "资料来源"), ("cycles", "周期设置"), ("trash", "回收站"), ("settings", "设置")):
             button = QPushButton("  " + label)
             button.setCheckable(True)
-            button.setIconSize(QSize(23, 23))
+            button.setIconSize(QSize(18, 18))
             button.clicked.connect(lambda checked=False, k=key: self.navigate(k))
             nav.addWidget(button)
             self.navigation[key] = button
@@ -125,10 +128,10 @@ class DiaryWindow(QMainWindow):
         diary_layout.setSpacing(0)
         splitter = QSplitter()
         self.list_panel = QWidget()
-        self.list_panel.setMinimumWidth(240)
+        self.list_panel.setMinimumWidth(260)
         list_layout = QVBoxLayout(self.list_panel)
-        list_layout.setContentsMargins(24, 28, 24, 20)
-        list_layout.setSpacing(16)
+        list_layout.setContentsMargins(20, 24, 20, 12)
+        list_layout.setSpacing(12)
         self.list_heading = heading("日记")
         list_layout.addWidget(self.list_heading)
         self.search = QLineEdit()
@@ -150,6 +153,7 @@ class DiaryWindow(QMainWindow):
         self.generate.clicked.connect(self.manual_generate)
         list_layout.addWidget(self.generate)
         self.provider_label = QLabel()
+        self.provider_label.setObjectName("muted")
         self.provider_label.setWordWrap(True)
         list_layout.addWidget(self.provider_label)
         self.list = QListWidget()
@@ -163,13 +167,13 @@ class DiaryWindow(QMainWindow):
         self.editor.regenerate.connect(self.regenerate)
         self.editor.compare.connect(self.compare)
         splitter.addWidget(self.editor)
-        splitter.setSizes([351, 946])
+        splitter.setSizes([340, 956])
         splitter.setChildrenCollapsible(False)
         diary_layout.addWidget(splitter, 1)
         self.global_status = QLabel()
         self.global_status.setObjectName("muted")
         self.global_status.setWordWrap(True)
-        self.global_status.setContentsMargins(20, 6, 20, 6)
+        self.global_status.setContentsMargins(20, 4, 20, 6)
         diary_layout.addWidget(self.global_status)
         self.pages.addWidget(self.diary_page)
         self.source_page = SourcePage(settings, sources)
@@ -446,7 +450,7 @@ class DiaryWindow(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "rail"):
-            self.rail.setFixedWidth(180 if self.width() < 1200 else 239)
+            self.rail.setFixedWidth(184 if self.width() < 1200 else 240)
         if hasattr(self, "toast"):
             self.toast.reposition()
 

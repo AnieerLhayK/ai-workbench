@@ -56,6 +56,11 @@ def test_preferences_group_agents_and_model_efforts(qt_app):
     assert page.categories.currentIndex() == 1
     page.category_list.setCurrentRow(0)
     from PySide6.QtWidgets import QPushButton
+    codex_header = next(button for button in page.findChildren(QPushButton) if button.objectName() == "settingsSection" and "Codex" in button.text())
+    assert codex_header.isChecked()
+    codex_header.click()
+    assert not codex_header.isChecked()
+    page.provider.setCurrentIndex(page.provider.findData("deepseek"))
     header = next(button for button in page.findChildren(QPushButton) if "DeepSeek Harness" in button.text())
     assert header.isChecked()
     header.click()
@@ -866,7 +871,7 @@ def test_comparison_ui_saves_first_and_preserves_original(qt_app, monkeypatch):
     assert "entry_id" not in sent[0]
     assert window.library.read(original["id"])["body"] == original["body"]
     window.editor.clear()
-    assert window.editor.comparison.isHidden()
+    assert not window.editor.comparison.isVisible()
     window.close()
 
 
@@ -1321,6 +1326,32 @@ def test_personal_length_failure_and_cancel_keep_cycle_commit_point(tmp_path, qt
     assert ("personal" in cycles.blocked) == (mode != "success")
 
 
+def test_over_limit_review_draft_triggers_single_revision_and_preserves_ids(tmp_path, qt_app, monkeypatch):
+    library, settings = DiaryLibrary(tmp_path), Settings(tmp_path)
+    library.save(fields(body="推进了工具改进。"))
+    monkeypatch.setattr("ai_workbench.e_diary.jobs.style_resources", lambda *args: ("", {}))
+    prompts = []
+    class Adapter:
+        def generate(self, prompt, directory, cancelled, progress):
+            prompts.append(prompt)
+            if len(prompts) == 1:
+                return {"title": "初稿标题", "body": "长" * 2250, "files": [],
+                        "thread_ids": ["t-draft"], "agy_conversation_ids": ["a-draft"]}
+            assert "2250" in prompt and "初稿标题" in prompt
+            return {"title": "精简标题", "body": "精" * 1500, "files": [],
+                    "thread_ids": ["t-rev"], "agy_conversation_ids": ["a-rev"]}
+    jobs = GenerationJobs(Adapter(), Sources(settings, library), library, settings, Reports(settings), Cycles(settings), {"staging_root": str(tmp_path / "scratch")})
+    jobs.submit({"kind": "development", "start": "2026-10-01T00:00:00+08:00", "end": "2026-10-15T00:00:00+08:00"})
+    wait_job(jobs)
+    assert jobs.state["error"] is None
+    assert len(prompts) == 2
+    saved = library.read(jobs.state["entry_id"])
+    assert saved["title"] == "精简标题" and len(saved["body"]) == 1500
+    assert any("2250" in w and "1500" in w for w in saved["provenance"]["warnings"])
+    assert {"t-draft", "t-rev"} <= set(settings.data["own_threads"])
+    assert {"a-draft", "a-rev"} <= set(settings.data["own_agy_conversations"])
+
+
 def test_codex_pagination_dates_and_self_exclusion(tmp_path, monkeypatch):
     calls = []
     stamp = int(datetime(2026, 10, 14, tzinfo=timezone.utc).timestamp())
@@ -1543,6 +1574,51 @@ def test_agy_own_conversations_recorded_on_success_and_failure(qt_app, tmp_path,
     wait_job(jobs_ok)
     assert jobs_ok.state["error"] is None
     assert {"conv-failed-id", "conv-persist-fail", "conv-ok-id"} <= set(settings.data["own_agy_conversations"])
+
+
+def test_agy_skips_subagent_only_and_prioritizes_user_and_final_replies(tmp_path):
+    root = tmp_path / "agy-pack"
+    # Subagent transcript: zero USER_INPUT anywhere -> must be skipped with count warning.
+    _write_transcript(root, "conv-subagent", [
+        {"step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-14T05:00:00Z", "content": "子代理输出"},
+    ])
+    # Main conversation whose USER_INPUT occurred BEFORE start, assistant reply inside period -> must be KEPT.
+    _write_transcript(root, "conv-spanning", [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-09-25T00:00:00Z", "content": "早先发起"},
+        {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-12T00:00:00Z", "content": "跨周期最终答复"},
+    ])
+    # Older main conversation with short user + short final assistant.
+    older = _write_transcript(root, "conv-older", [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-05T00:00:00Z", "content": "旧会话提问"},
+        {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-05T00:01:00Z", "content": "旧" * 100},
+        {"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-05T00:02:00Z", "content": "旧会话结论"},
+    ])
+    # Newer main conversation with huge verbose intermediate assistant reply + final conclusion.
+    newer = _write_transcript(root, "conv-newer", [
+        {"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-14T00:00:00Z", "content": "新会话提问"},
+        {"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-14T00:01:00Z", "content": "过程" * 300},
+        {"step_index": 2, "source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-14T00:02:00Z", "content": "新会话结论"},
+    ])
+    import os
+    os.utime(older, (100, 100))
+    os.utime(newer, (200, 200))
+
+    library, settings = DiaryLibrary(tmp_path / "lib"), Settings(tmp_path / "lib")
+    source = Sources(settings, library, {"read_agy": True, "agy_data_roots": [str(root)], "session_char_limit": 200})
+    docs = source._agy_sessions("2026-10-01T00:00:00+00:00", "2026-10-15T00:00:00+00:00", threading.Event())
+    bodies = "\n".join(doc["body"] for doc in docs)
+    assert "子代理输出" not in bodies
+    assert "跨周期最终答复" in bodies
+    assert "旧会话提问" in bodies and "新会话提问" in bodies
+    assert "旧会话结论" in bodies and "新会话结论" in bodies
+    assert any("已跳过 1 个无用户输入" in w for w in source.agy_warnings)
+    assert any("200 字符" in w for w in source.agy_warnings)
+
+    # Invalid budget configuration falls back with warning instead of crashing.
+    bad_source = Sources(settings, library, {"read_codex": False, "read_agy": True, "agy_data_roots": [str(root)], "session_char_limit": True, "evidence_char_limit": -5})
+    bundle = bad_source.collect({"kind": "development", "start": "2026-10-01T00:00:00+00:00", "end": "2026-10-15T00:00:00+00:00"}, threading.Event(), lambda _: None)
+    assert any("session_char_limit 配置无效" in w for w in bundle["warnings"])
+    assert any("evidence_char_limit 配置无效" in w for w in bundle["warnings"])
 
 
 def wait_job(jobs, timeout=10):

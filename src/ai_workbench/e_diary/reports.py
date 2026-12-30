@@ -8,7 +8,7 @@ import re
 import shutil
 from uuid import uuid4
 
-from PySide6.QtCore import QRectF, QSizeF
+from PySide6.QtCore import QRectF, QSizeF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPdfWriter, QTextDocument
 from PySide6.QtSvg import QSvgGenerator
 
@@ -34,16 +34,18 @@ def chart_for(bundle):
             "values": values, "source_ids": [d["id"] for d in entries]} if entries else None
 
 
-def paint_chart(device, chart, *, dark=False, width=900, height=260):
+def paint_chart(device, chart, *, dark=False, width=900, height=260, show_title=True):
     painter = QPainter(device)
     painter.setRenderHint(QPainter.Antialiasing)
     tokens = theme("dark" if dark else "light")
     painter.fillRect(0, 0, width, height, QColor(tokens.bg))
     painter.setPen(QColor(tokens.muted))
-    painter.setFont(QFont("Microsoft YaHei UI", 13, QFont.Bold))
-    painter.drawText(QRectF(20, 8, width / 2, 26), chart["title"])
+    if show_title:
+        painter.setFont(QFont("Microsoft YaHei UI", 13, QFont.Bold))
+        painter.drawText(QRectF(20, 8, width / 2, 26), chart["title"])
     painter.setFont(QFont("Microsoft YaHei UI", 10))
-    painter.drawText(QRectF(width / 2, 8, width / 2 - 20, 26), 0x82, chart["caption"])
+    caption = QRectF(width / 2, 8, width / 2 - 20, 26) if show_title else QRectF(20, 8, width - 40, 26)
+    painter.drawText(caption, 0x82, chart["caption"])
     values = chart["values"]
     peak = max([1, *values])
     spacing = (width - 80) / max(1, len(values))
@@ -52,7 +54,10 @@ def paint_chart(device, chart, *, dark=False, width=900, height=260):
     painter.setPen(QColor(tokens.muted))
     for i, value in enumerate(values):
         x, bar_height = 45 + i * spacing, (height - 100) * value / peak
-        painter.fillRect(QRectF(x, height - 43 - bar_height, spacing * .65, bar_height), QColor(tokens.accent))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(tokens.accent))
+        painter.drawRoundedRect(QRectF(x + spacing * .1, height - 43 - bar_height, spacing * .45, bar_height), 3, 3)
+        painter.setPen(QColor(tokens.muted))
         painter.drawText(QRectF(x, height - 68 - bar_height, spacing * .65, 22), 0x84, str(value))
         painter.drawText(QRectF(x - 8, height - 34, spacing, 25), 0x84, chart["labels"][i])
     painter.end()

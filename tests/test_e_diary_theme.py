@@ -33,6 +33,16 @@ def test_stylesheet_uses_tokens_only(mode):
     assert "#397eaf" not in sheet.lower()
     assert theme(mode).accent in sheet
     assert theme(mode).bg in sheet
+    allowed = {v.lower() for v in vars(theme(mode)).values() if isinstance(v, str) and v.startswith("#")}
+    assert set(re.findall(r"#[0-9a-fA-F]{6}\b", sheet.lower())) <= allowed
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_interactive_states_are_readable(mode):
+    t = theme(mode)
+    assert contrast(t.muted, t.bg) >= 4.5 and contrast(t.muted, t.rail) >= 4.0
+    assert contrast(t.muted, t.selected) >= 3.0
+    assert contrast(t.input_border, t.surface) >= 3.0
 
 
 def test_modes_differ():
@@ -49,10 +59,12 @@ def test_reading_column_centers_and_shrinks(qt_app):
         for width in (1800, 1100):
             window.resize(width, 850)
             qt_app.processEvents()
-            column = editor.stack.geometry()
+            column = editor.column.geometry()
             available = editor.width() - 2 * editor.layout().contentsMargins().left()
-            assert column.width() == min(760, available)
+            assert column.width() == min(720, available)
             assert abs(column.center().x() - editor.rect().center().x()) <= 1
+            # Header, title and body share one left edge inside the column.
+            assert editor.title.geometry().left() == editor.stack.geometry().left() == editor.date.geometry().left()
     finally:
         window.close()
 

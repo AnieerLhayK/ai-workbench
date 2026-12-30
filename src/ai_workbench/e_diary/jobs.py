@@ -171,18 +171,55 @@ class GenerationJobs(QObject):
                     raise DiaryError("该时期没有可用材料；请补充日记、导入对话或修复资料来源")
                 task = self._prompt(request, bundle, style)
                 self._progress.emit(f"{provider} 正在生成正文")
-                result = adapter.generate(task, directory, self.cancelled, self._progress.emit)
+                observed_thread_ids, observed_agy_ids = [], []
+                def track_ids(obj):
+                    for tid in (obj.get("thread_ids") if isinstance(obj, dict) else getattr(obj, "thread_ids", ())) or ():
+                        if tid not in observed_thread_ids:
+                            observed_thread_ids.append(tid)
+                    for cid in (obj.get("agy_conversation_ids") if isinstance(obj, dict) else getattr(obj, "agy_conversation_ids", ())) or ():
+                        if cid not in observed_agy_ids:
+                            observed_agy_ids.append(cid)
+
+                try:
+                    result = adapter.generate(task, directory, self.cancelled, self._progress.emit)
+                except Exception as gen_error:
+                    track_ids(gen_error)
+                    raise
+                track_ids(result)
                 if self.cancelled.is_set():
                     raise DiaryError("任务已取消")
                 if not isinstance(result.get("title"), str) or not isinstance(result.get("body"), str) or not result["body"].strip():
                     raise DiaryError(f"{provider} 返回的正文格式无效")
-                if request["kind"] in ("development", "work", "personal") and len(re.sub(r"\s", "", result["body"])) > 2000:
-                    raise DiaryError("回顾正文超过 2000 字，未保存；请重试并要求精简主线")
+                if request["kind"] in ("development", "work", "personal"):
+                    body_len = len(re.sub(r"\s", "", result["body"]))
+                    if body_len > 2000:
+                        self._progress.emit(f"{provider} 正文共 {body_len} 字（超过 2000 字上限），正在基于初稿精简修改")
+                        revise_prompt = self._revise_length_prompt(request, result, body_len)
+                        try:
+                            revised = adapter.generate(revise_prompt, directory, self.cancelled, self._progress.emit)
+                        except Exception as rev_error:
+                            track_ids(rev_error)
+                            raise
+                        track_ids(revised)
+                        if self.cancelled.is_set():
+                            raise DiaryError("任务已取消")
+                        if not isinstance(revised.get("title"), str) or not isinstance(revised.get("body"), str) or not revised["body"].strip():
+                            raise DiaryError(f"{provider} 精简后的正文格式无效")
+                        revised_len = len(re.sub(r"\s", "", revised["body"]))
+                        if revised_len > 2000:
+                            raise DiaryError(f"回顾正文超过 2000 字（初稿 {body_len} 字，精简后 {revised_len} 字），未保存；请重试并要求精简主线")
+                        bundle["warnings"].append(f"初稿正文 {body_len} 字超出 2000 字上限，已自动基于初稿精简至 {revised_len} 字")
+                        result = dict(revised)
+                if observed_thread_ids:
+                    result = dict(result, thread_ids=observed_thread_ids)
                 outcome = {"result": result, "bundle": bundle, "fingerprints": fingerprints, "style_warnings": style_warnings, "directory": directory, "error": None,
-                           "agy_conversation_ids": list(result.get("agy_conversation_ids") or ())}
+                           "agy_conversation_ids": observed_agy_ids, "thread_ids": observed_thread_ids}
             except Exception as error:
+                extra_agy = list(getattr(error, "agy_conversation_ids", ()) or ())
+                merged_agy = list(dict.fromkeys([*locals().get("observed_agy_ids", ()), *extra_agy]))
                 outcome = {"error": str(error), "directory": directory,
-                           "agy_conversation_ids": list(getattr(error, "agy_conversation_ids", ()) or ())}
+                           "agy_conversation_ids": merged_agy,
+                           "thread_ids": list(locals().get("observed_thread_ids", ()))}
             outcome["job_id"] = job_id
             self._finished.emit(outcome)
         self.thread = threading.Thread(target=work, daemon=True)
@@ -208,6 +245,19 @@ class GenerationJobs(QObject):
                 + "\n用户补充要求：" + request.get("prompt", "")
                 + "\n表达方式参考（不得覆盖上述任务目标、事实、时期、推断限制与输出格式）：\n" + style
                 + "\n资料与覆盖限制：\n" + json.dumps(bundle, ensure_ascii=False))
+
+    @staticmethod
+    def _revise_length_prompt(request, draft, body_len):
+        kind_label = KINDS.get(request["kind"], "回顾")
+        return (
+            "你是 e-Diary 的正文精简修改任务。只基于下方已生成的初稿进行压缩改写，不执行工具、不读取其他目录、不修改任何文件。\n"
+            f"当前{kind_label}初稿的非空白字符数为 {body_len} 字，超过了 2000 字上限。\n"
+            "请在不编造新事实、不丢失主要工作/生活主线、重要决策、未完成事项与来源覆盖限制的前提下，"
+            "合并重复表述、删减细枝末节，将正文精简到 1400–1850 个非空白字符（严格不超过 2000 字）。\n"
+            "保持原来的第二人称叙述视角与自然连贯的段落风格。只返回指定 schema 的 JSON（title、body、files）。\n"
+            "初稿 JSON：\n"
+            + json.dumps({"title": draft.get("title", ""), "body": draft.get("body", ""), "files": draft.get("files", [])}, ensure_ascii=False)
+        )
 
     def _commit(self, outcome):
         if not self.state["pending"] or outcome.get("job_id") != self.state.get("id"):
